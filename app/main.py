@@ -34,7 +34,7 @@ from starlette.middleware.sessions import SessionMiddleware
 import analise
 import consultas
 import paginas
-from adaptadores import generico, wazuh
+from adaptadores import alertmanager, generico, wazuh
 from autenticacao import LoginNecessario
 from bd import criar_tabelas, ligar_bd
 from ingestao import ServicoDesconhecido, registar_evento
@@ -94,11 +94,15 @@ def exigir_chave(chave: Optional[str] = Depends(cabecalho_chave)):
         raise HTTPException(status_code=401, detail="Chave da API em falta ou errada.")
 
 
-def exigir_chave_webhook(cabecalho: Optional[str] = Depends(cabecalho_chave),
+def exigir_chave_webhook(request: Request, cabecalho: Optional[str] = Depends(cabecalho_chave),
                          chave: Optional[str] = Query(default=None, include_in_schema=False)):
-    """Para integrações que não deixam pôr cabeçalhos (ex.: a integração "shuffle" do Wazuh),
-    a chave também é aceite no URL: ...?chave=<API_KEY>. O cabeçalho continua a ser o preferido."""
-    exigir_chave(cabecalho or chave)
+    """Integrações por webhook. A chave pode vir:
+      * no cabeçalho X-API-Key (o preferido);
+      * no cabeçalho "Authorization: Bearer <chave>" (o que o Alertmanager envia);
+      * no URL ...?chave=<chave> (para integrações sem cabeçalhos, ex.: a "shuffle" do Wazuh)."""
+    autorizacao = request.headers.get("authorization", "")
+    portador = autorizacao[7:].strip() if autorizacao.lower().startswith("bearer ") else None
+    exigir_chave(cabecalho or portador or chave)
 
 
 def exigir_leitura(request: Request, chave: Optional[str] = Depends(cabecalho_chave)):
@@ -210,6 +214,28 @@ def receber_alerta_wazuh(corpo: dict = Body(examples=[{
         raise HTTPException(status_code=422, detail=str(erro))
     with ligar_bd() as conn:
         return registar_evento(conn, evento, criar_servico=True)
+
+
+@app.post("/api/integracoes/alertmanager", status_code=201, dependencies=[Depends(exigir_chave_webhook)])
+def receber_alertmanager(corpo: dict = Body(examples=[{
+        "version": "4", "status": "firing", "receiver": "central-incidentes",
+        "alerts": [{"status": "firing", "fingerprint": "a1b2c3d4",
+                    "labels": {"alertname": "DiscoQuaseCheio", "instance": "srv-web:9100", "severity": "critical"},
+                    "annotations": {"summary": "Disco / acima de 90 %"},
+                    "startsAt": "2026-12-02T10:00:00Z"}]}])):
+    """Recebe os alertas do Alertmanager (Prometheus). Cada alerta é um evento de estado:
+    "firing" = falha, "resolved" = ok definitivo. Serviço = instance (sem a porta); chave = alertname."""
+    try:
+        eventos = alertmanager.traduzir(corpo)
+    except ValueError as erro:
+        raise HTTPException(status_code=422, detail=str(erro))
+    decisoes = []
+    with ligar_bd() as conn:
+        for evento in eventos:
+            resultado = registar_evento(conn, evento, criar_servico=True)
+            decisoes.append({"servico": evento.servico, "alerta": evento.chave, "estado": evento.estado,
+                             **resultado["decisao"]})
+    return {"recebidos": len(eventos), "decisoes": decisoes}
 
 
 @app.get("/api/eventos", dependencies=[Depends(exigir_leitura)])

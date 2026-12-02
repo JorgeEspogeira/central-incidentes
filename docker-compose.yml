@@ -96,6 +96,46 @@ services:
     ports:
       - "127.0.0.1:${LAB_PORT:-9000}:9000"
 
+  # ---------------------------------------------------------------------------------------------
+  # OPCIONAL — perfil "prometheus": alertas de CPU, memória e disco vindos de um agente (node_exporter).
+  # Arrancar com:  docker compose --profile prometheus up -d --build
+  node-exporter:
+    profiles: ["prometheus"]
+    build: ./prometheus
+    image: central-incidentes-m2/prometheus:3.5.0
+    restart: unless-stopped
+    # O ficheiro /textfile/lab.prom simula o disco de um servidor (40 % ao arrancar; ver README).
+    entrypoint: ["sh", "-c", "[ -f /textfile/lab.prom ] || echo 'lab_disco_usado_percent 40' > /textfile/lab.prom; exec node_exporter --collector.textfile.directory=/textfile"]
+    volumes:
+      - textfile:/textfile
+
+  prometheus:
+    profiles: ["prometheus"]
+    image: central-incidentes-m2/prometheus:3.5.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [node-exporter, alertmanager]
+    command: ["prometheus", "--config.file=/etc/monitorizacao/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+
+  alertmanager:
+    profiles: ["prometheus"]
+    image: central-incidentes-m2/prometheus:3.5.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+      node-exporter:
+        condition: service_started
+    environment:
+      API_KEY: ${API_KEY:-chave-lab-2026}
+    entrypoint: ["sh", "-c", "printf %s \"$$API_KEY\" > /tmp/chave-api && exec alertmanager --config.file=/etc/monitorizacao/alertmanager.yml --storage.path=/alertmanager"]
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+
 volumes:
   dados-bd:
   partilha:      # certificado do laboratório, partilhado com a sonda
+  textfile:      # métricas do laboratório lidas pelo node_exporter (perfil "prometheus")

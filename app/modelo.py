@@ -6,6 +6,7 @@ tickets, recomendações) só conhece este formato e nunca sabe de onde veio o e
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 
 TIPOS = ("estado", "ocorrencia")
@@ -26,6 +27,10 @@ class EventoNormalizado:
     detalhe: Optional[str] = None         # texto curto para o técnico
     id_externo: Optional[str] = None      # id do alerta na fonte (evita repetidos)
     dados: Optional[dict] = field(default=None, repr=False)   # alerta original
+    # True quando a fonte diz explicitamente que o problema ficou resolvido (ex.: "resolved" do
+    # Alertmanager): o ticket recupera logo, sem esperar 3 verificações ok seguidas.
+    definitivo: bool = False
+    quando: Optional[datetime] = None     # hora do evento na fonte (None = agora)
 
     def __post_init__(self):
         # Validação do formato interno: um adaptador com erros falha aqui, não na base de dados.
@@ -37,5 +42,7 @@ class EventoNormalizado:
             raise ValueError("uma ocorrência não tem estado ok/falha")
         if self.severidade is not None and self.severidade not in SEVERIDADES:
             raise ValueError(f"severidade inválida: {self.severidade}")
+        if self.definitivo and self.estado != "ok":
+            raise ValueError("só um evento 'ok' pode ser definitivo")
         if not self.servico or len(self.servico) > 100:
             raise ValueError("nome do serviço em falta ou demasiado longo")

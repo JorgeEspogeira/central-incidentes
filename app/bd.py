@@ -72,6 +72,8 @@ DO $$ BEGIN
             (tipo = 'estado' AND estado IS NOT NULL) OR (tipo = 'ocorrencia' AND estado IS NULL));
     END IF;
 END $$;
+-- Fase 8: "ok" definitivo (a fonte disse que o problema ficou resolvido; ex.: Alertmanager "resolved").
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS definitivo boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS eventos_sem_repetidos ON eventos (origem, id_externo)
     WHERE id_externo IS NOT NULL;
 CREATE INDEX IF NOT EXISTS eventos_servico_chave_data ON eventos (servico_id, chave, recebido_em DESC);

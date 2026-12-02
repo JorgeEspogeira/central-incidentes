@@ -12,7 +12,9 @@ melhor no seu histórico real. Página **Recomendações** (`app/recomendacao.py
 
 1. **O técnico ensina a app.** Ao fechar um ticket, indica se era um **problema real** ou um **falso alerta**.
 2. **Episódios.** O histórico ok/falha de cada serviço (últimos 7 dias) é dividido em episódios de falha:
-   um episódio começa numa falha e acaba com 3 verificações ok seguidas (a regra da recuperação).
+   um episódio começa numa falha e acaba com 3 verificações ok seguidas, ou com um "ok" definitivo
+   da fonte (ex.: "resolved" do Alertmanager) — a regra da recuperação. A duração vai da 1.ª falha até
+   o serviço voltar.
 3. **Rótulos.** Cada episódio é **real** ou **falso**:
    - pela classificação do técnico, se o episódio pertence a um ticket fechado;
    - sem classificação, automaticamente: recuperou sozinho em menos de 2 minutos → falso;
@@ -57,7 +59,8 @@ Até 17/12 (caminho principal):
 
 Até 30/12:
 
-- [ ] Fase 8 — Integração com Prometheus/Alertmanager (CPU, memória, disco) e importação CSV
+- [x] Fase 8a — Integração com Prometheus/Alertmanager (CPU, memória, disco)
+- [ ] Fase 8b — Importação CSV de histórico e comparação global de políticas
 - [ ] Fase 9 — Passagem de turno, resumo de resolução e sugestões de runbook
 - [ ] Fase 10 — Severidade que sobe com o tempo
 - [ ] Fase 11 — Dashboard Grafana
@@ -162,7 +165,7 @@ de HTTP e outro de certificado ao mesmo tempo.
 | `tls` | o certificado de `host:porta` | é inválido ou expira em menos de `dias_aviso` dias |
 
 O que a sonda **não** vê: CPU, memória, disco, processos. Isso precisa de um agente no servidor
-(ex.: Zabbix, Prometheus node_exporter, Wazuh), que envia os alertas para a API (fase 8).
+(ex.: Prometheus node_exporter, Zabbix, Wazuh), que envia os alertas para a API (ver Prometheus, abaixo).
 
 O **laboratório** (contentor `lab`, `app/lab.py`) tem serviços falsos que falham de propósito, para a
 demonstração ser controlada e não depender da internet. Na primeira vez, a sonda cria estes serviços e
@@ -204,7 +207,7 @@ Há dois tipos de evento:
 
 | Tipo | Exemplos | Quando abre ticket | Recuperação |
 |------|----------|--------------------|-------------|
-| **estado** (ok / falha) | sonda, API genérica, Prometheus | a política do serviço decide (A, B, C ou H) | sim: 3 "ok" seguidos |
+| **estado** (ok / falha) | sonda, API genérica, Prometheus/Alertmanager | a política do serviço decide (A, B, C ou H) | sim: 3 "ok" seguidos |
 | **ocorrência** | Wazuh, Suricata (via Wazuh) | severidade alta/crítica: logo; senão, 5 iguais em 10 min | não: fecha sempre uma pessoa |
 
 Todos os eventos têm: fonte, severidade (baixa / média / alta / crítica), chave de agrupamento
@@ -219,6 +222,41 @@ Fontes disponíveis:
   (criado automaticamente). Nível do Wazuh → severidade: 0–6 baixa, 7–9 média, 10–12 alta, 13–15 crítica.
   Para alertas do Suricata (regra 86601), a chave é a assinatura + IP de origem; para os outros,
   a regra + IP de origem (se existir).
+
+- **Prometheus / Alertmanager** — `POST /api/integracoes/alertmanager` (eventos de estado). Cada alerta:
+  serviço = `instance` sem a porta, chave = `alertname`, `firing` = falha, `resolved` = ok **definitivo**
+  (o ticket recupera logo, sem esperar 3 ok), `severity` critical/high/warning/info → crítica/alta/média/baixa.
+  As repetições do mesmo alerta não contam como falhas novas. Os servidores são criados automaticamente
+  com a política A (o alerta já vem confirmado pela regra do Prometheus).
+
+### Exemplo: Prometheus com node_exporter (CPU, memória, disco)
+
+O **node_exporter** é o agente do Prometheus: instala-se no servidor e mede CPU, memória, disco e rede.
+O **Prometheus** recolhe essas métricas e avalia regras de alerta (`prometheus/regras.yml`: servidor sem
+métricas, CPU > 90 %, memória > 90 %, disco > 90 %). O **Alertmanager** envia os alertas para a Central de
+Incidentes com `Authorization: Bearer <API_KEY>` (`prometheus/alertmanager.yml`).
+
+Há um perfil **opcional** do Docker Compose com os três (binários oficiais do GitHub, verificados por SHA-256):
+
+```
+docker compose --profile prometheus up -d --build
+```
+
+- Prometheus: http://localhost:9090 · Alertmanager: http://localhost:9093 (só neste computador)
+- O "servidor" chama-se `srv-lab`. Para a demonstração há uma métrica controlada à mão
+  (`lab_disco_usado_percent`, regra `DiscoQuaseCheioLaboratorio`, alerta acima de 90):
+
+```powershell
+# Disco do laboratório a 95 %: em ~30 s aparece o ticket "srv-lab em falha (DiscoQuaseCheioLaboratorio)"
+docker compose --profile prometheus exec node-exporter sh -c "echo 'lab_disco_usado_percent 95' > /textfile/lab.prom"
+
+# Voltar a 40 %: o Alertmanager envia "resolved" e o ticket passa a recuperado em ~30 s
+docker compose --profile prometheus exec node-exporter sh -c "echo 'lab_disco_usado_percent 40' > /textfile/lab.prom"
+```
+
+Testado de ponta a ponta com Prometheus 3.5.0, Alertmanager 0.28.1 e node_exporter 1.9.1.
+Para ligar um servidor real, instala-se lá o node_exporter e acrescenta-se o seu endereço em
+`prometheus/prometheus.yml` (`scrape_configs`).
 
 ### Exemplo: Wazuh com agentes e Suricata
 
@@ -285,6 +323,7 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | `/api/verificacoes` | POST | Nova verificação da sonda (`servico`, `tipo`: http / tcp / tls, `alvo`, `intervalo_s`, `limite_ms`, `texto_esperado`, `dias_aviso`) |
 | `/api/verificacoes` | GET | Verificações e último resultado de cada uma |
 | `/api/verificacoes/{id}` | PATCH / DELETE | Ligar/desligar (`{"ativa": false}`) ou apagar uma verificação |
+| `/api/integracoes/alertmanager` | POST | Recebe os alertas do Alertmanager (webhook "version 4") |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
 | `/recomendacoes` | — | Página: análise por serviço, aprovar / rejeitar sugestões, decisões |
 | `/api/recomendacoes` | GET | A mesma análise em JSON (aprovar só nas páginas, por uma pessoa) |
@@ -305,7 +344,7 @@ app/templates/       modelos HTML (Jinja2)
 app/static/          estilo e Swagger UI
 app/bd.py            ligação à base de dados, criação e atualização das tabelas
 app/modelo.py        formato interno único dos eventos
-app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)
+app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py, alertmanager.py)
 app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
 app/motor.py         motor de decisão: eventos de estado e ocorrências
 app/politicas.py     políticas de alerta A, B, C e H
@@ -315,6 +354,7 @@ app/verificacoes.py  verificações da sonda: http, tcp, tls
 app/sonda.py         sonda (contentor próprio): corre as verificações e envia os resultados ao motor
 app/lab.py           laboratório de testes (contentor próprio): serviços que falham de propósito
 app/tests/           testes automáticos (pytest)
+prometheus/          perfil opcional: Prometheus, Alertmanager, node_exporter e as regras de alerta
 app/exemplos/        alerta de exemplo do Wazuh com Suricata
 ```
 

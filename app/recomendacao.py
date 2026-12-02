@@ -9,7 +9,9 @@ Tudo aqui são funções sem base de dados: com os mesmos dados dão sempre a me
 
 Passos:
   1. episódios  — o histórico ok/falha é dividido em episódios de falha: um episódio começa numa falha
-                  e acaba com 3 verificações ok seguidas (a mesma regra da recuperação dos tickets).
+                  e acaba com 3 verificações ok seguidas, ou com um "ok" definitivo da fonte (ex.: "resolved"
+                  do Alertmanager) — a mesma regra da recuperação dos tickets. A duração vai da 1.ª falha
+                  até ao 1.º ok que iniciou a recuperação.
   2. rótulos    — cada episódio é "real" ou "falso":
                   * pelo técnico: se algum evento do episódio pertence a um ticket fechado com classificação;
                   * automático (quando não há classificação): recuperou sozinho em menos de 2 minutos
@@ -37,7 +39,7 @@ class Episodio:
     fim: int                         # índice do último evento (a 3.ª verificação ok, ou o último se em curso)
     em_curso: bool
     falhas: int
-    duracao_s: float                 # da 1.ª falha à última falha
+    duracao_s: float                 # da 1.ª falha ao 1.º ok da recuperação (ou ao último evento, se em curso)
     rotulo: str = ""                 # "real" ou "falso"
     origem_rotulo: str = ""          # "tecnico" ou "automatico"
 
@@ -62,7 +64,8 @@ class Resultado:
 
 
 def dividir_episodios(eventos):
-    """eventos: lista por ordem cronológica de dicts com "estado" e "quando" (datetime)."""
+    """eventos: lista por ordem cronológica de dicts com "estado", "quando" (datetime)
+    e, opcional, "definitivo" (ok explícito da fonte)."""
     episodios, atual, oks = [], None, 0
     for i, e in enumerate(eventos):
         if e["estado"] == "falha":
@@ -73,7 +76,7 @@ def dividir_episodios(eventos):
             oks = 0
         elif atual is not None:
             oks += 1
-            if oks == OKS_PARA_RECUPERAR:
+            if oks == OKS_PARA_RECUPERAR or e.get("definitivo"):
                 episodios.append(fechar_episodio(eventos, atual, i, em_curso=False))
                 atual, oks = None, 0
     if atual is not None:
@@ -82,7 +85,9 @@ def dividir_episodios(eventos):
 
 
 def fechar_episodio(eventos, atual, fim, em_curso):
-    duracao = (eventos[atual["ultima_falha"]]["quando"] - eventos[atual["inicio"]]["quando"]).total_seconds()
+    # Até ao 1.º ok depois da última falha (quando o serviço voltou), ou até ao último evento se em curso.
+    ate = fim if em_curso else atual["ultima_falha"] + 1
+    duracao = (eventos[ate]["quando"] - eventos[atual["inicio"]]["quando"]).total_seconds()
     return Episodio(inicio=atual["inicio"], fim=fim, em_curso=em_curso, falhas=atual["falhas"], duracao_s=duracao)
 
 

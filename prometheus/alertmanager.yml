@@ -1,0 +1,18 @@
+# Alertmanager: envia os alertas (e as resoluções) para a Central de Incidentes.
+route:
+  receiver: central-incidentes
+  group_by: ["alertname", "instance"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: central-incidentes
+    webhook_configs:
+      - url: http://app:8000/api/integracoes/alertmanager
+        send_resolved: true          # "resolved" faz o ticket recuperar logo
+        http_config:
+          authorization:
+            type: Bearer
+            # A chave da API é escrita neste ficheiro no arranque do contentor (vem de API_KEY).
+            credentials_file: /tmp/chave-api

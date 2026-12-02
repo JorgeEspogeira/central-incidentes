@@ -62,9 +62,10 @@ def processar_evento(conn, servico, evento):
         return {"acao": "registado", "ticket_id": None, "motivo": motivo}
 
     ticket = conn.execute(
-        """INSERT INTO tickets (servico_id, titulo, politica, motivo, tipo, chave, severidade)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (servico["id"], titulo, regra, motivo, evento["tipo"], evento["chave"], evento["severidade"]),
+        """INSERT INTO tickets (servico_id, titulo, politica, motivo, tipo, chave, severidade, aberto_em)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (servico["id"], titulo, regra, motivo, evento["tipo"], evento["chave"], evento["severidade"],
+         evento["recebido_em"]),
     ).fetchone()
     if evento["tipo"] == "ocorrencia":
         # Anexa ao ticket todas as ocorrências desta chave que contaram para a decisão
@@ -72,8 +73,8 @@ def processar_evento(conn, servico, evento):
         conn.execute(
             """UPDATE eventos SET ticket_id = %s
                WHERE servico_id = %s AND chave = %s AND tipo = 'ocorrencia' AND ticket_id IS NULL
-                 AND recebido_em >= now() - make_interval(mins => %s)""",
-            (ticket["id"], servico["id"], evento["chave"], JANELA_MINUTOS),
+                 AND recebido_em >= %s - make_interval(mins => %s)""",
+            (ticket["id"], servico["id"], evento["chave"], evento["recebido_em"], JANELA_MINUTOS),
         )
     else:
         # Anexa as falhas que a política analisou (ex.: as 2 falhas da política C), para o histórico
@@ -110,12 +111,13 @@ def atualizar_ticket_de_estado(conn, servico, ticket, evento):
     """Recuperação e reabertura de um ticket de estado. Devolve a decisão, ou None se nada mudou."""
     if ticket["estado"] == "aberto" and evento["estado"] == "ok":
         ultimos = ultimos_estados(conn, servico, evento["chave"], OKS_PARA_RECUPERAR)
-        if ultimos == ["ok"] * OKS_PARA_RECUPERAR:
-            conn.execute("UPDATE tickets SET estado = 'recuperado', recuperado_em = now() WHERE id = %s",
-                         (ticket["id"],))
+        if evento["definitivo"] or ultimos == ["ok"] * OKS_PARA_RECUPERAR:
+            conn.execute("UPDATE tickets SET estado = 'recuperado', recuperado_em = %s WHERE id = %s",
+                         (evento["recebido_em"], ticket["id"]))
+            porque = ("A fonte indicou que o problema ficou resolvido." if evento["definitivo"]
+                      else f"{OKS_PARA_RECUPERAR} verificações ok seguidas.")
             return {"acao": "ticket_recuperado", "ticket_id": ticket["id"],
-                    "motivo": f"{OKS_PARA_RECUPERAR} verificações ok seguidas. "
-                              "O ticket continua à espera de ser fechado por uma pessoa."}
+                    "motivo": f"{porque} O ticket continua à espera de ser fechado por uma pessoa."}
     if ticket["estado"] == "recuperado" and evento["estado"] == "falha":
         conn.execute("""UPDATE tickets SET estado = 'aberto', recuperado_em = NULL, reaberturas = reaberturas + 1
                         WHERE id = %s""", (ticket["id"],))
@@ -132,8 +134,8 @@ def decidir_ocorrencia(conn, servico, evento):
     quantas = conn.execute(
         """SELECT count(*) AS n FROM eventos
            WHERE servico_id = %s AND chave = %s AND tipo = 'ocorrencia'
-             AND recebido_em >= now() - make_interval(mins => %s)""",
-        (servico["id"], evento["chave"], JANELA_MINUTOS),
+             AND recebido_em BETWEEN %s - make_interval(mins => %s) AND %s""",
+        (servico["id"], evento["chave"], evento["recebido_em"], JANELA_MINUTOS, evento["recebido_em"]),
     ).fetchone()["n"]
     if quantas >= LIMITE_OCORRENCIAS:
         return True, "ocorrencias", (f"{quantas} ocorrências iguais em {JANELA_MINUTOS} min "

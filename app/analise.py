@@ -12,7 +12,7 @@ DIAS_ANALISE = 7       # histórico analisado: últimos 7 dias
 
 def analisar_servico(conn, servico):
     eventos = conn.execute(
-        """SELECT estado, recebido_em AS quando, ticket_id, chave FROM eventos
+        """SELECT estado, recebido_em AS quando, ticket_id, chave, definitivo FROM eventos
            WHERE servico_id = %s AND tipo = 'estado' AND recebido_em >= now() - make_interval(days => %s)
            ORDER BY recebido_em, id""",
         (servico["id"], DIAS_ANALISE),

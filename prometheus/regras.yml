@@ -1,0 +1,36 @@
+# Regras de alerta (exemplos habituais para servidores com node_exporter).
+groups:
+  - name: servidores
+    rules:
+      - alert: ServidorSemMetricas
+        expr: up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "O Prometheus não consegue recolher métricas de {{ $labels.instance }}"}
+
+      - alert: CPUAlta
+        expr: 100 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100 > 90
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "CPU acima de 90 % em {{ $labels.instance }} ({{ $value | printf \"%.0f\" }} %)"}
+
+      - alert: MemoriaAlta
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Memória acima de 90 % em {{ $labels.instance }}"}
+
+      - alert: DiscoQuaseCheio
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 > 90
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Disco {{ $labels.mountpoint }} acima de 90 % em {{ $labels.instance }}"}
+
+  # Regra do laboratório: o valor vem de um ficheiro (textfile do node_exporter) que se muda à mão,
+  # para a demonstração ser controlada (ver README).
+  - name: laboratorio
+    rules:
+      - alert: DiscoQuaseCheioLaboratorio
+        expr: lab_disco_usado_percent > 90
+        labels: {severity: critical}
+        annotations: {summary: "Disco do laboratório a {{ $value }} % (limite 90 %)"}

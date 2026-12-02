@@ -1,0 +1,21 @@
+# Prometheus do laboratório: recolhe as métricas do node_exporter e avalia as regras de alerta.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+rule_files:
+  - /etc/monitorizacao/regras.yml
+
+scrape_configs:
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+    relabel_configs:
+      # Nome do "servidor" que aparece na Central de Incidentes (em vez de node-exporter:9100).
+      - target_label: instance
+        replacement: srv-lab

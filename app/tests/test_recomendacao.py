@@ -96,3 +96,11 @@ def test_episodio_em_curso_nao_conta_como_perdido():
     _, r = avaliar(historico("....F"), {}, "normal")
     assert r["A"].reais_detetados == 1
     assert r["B"].reais_perdidos == 0 and r["C"].reais_perdidos == 0
+
+
+def test_ok_definitivo_fecha_o_episodio_logo():
+    # Alertmanager: "firing" e depois "resolved" (um só ok, definitivo) 5 minutos depois.
+    ev = [{"estado": "falha", "quando": T0}, {"estado": "ok", "quando": T0 + timedelta(minutes=5), "definitivo": True},
+          {"estado": "falha", "quando": T0 + timedelta(minutes=9)}, {"estado": "ok", "quando": T0 + timedelta(minutes=9, seconds=40), "definitivo": True}]
+    eps = rotular(dividir_episodios(ev), ev, {})
+    assert [(e.em_curso, e.duracao_s, e.rotulo) for e in eps] == [(False, 300, "real"), (False, 40, "falso")]
