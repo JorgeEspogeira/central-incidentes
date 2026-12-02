@@ -4,12 +4,13 @@ from datetime import timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import analise
 import consultas
+import importacao
 from politicas import NOMES_POLITICAS
 from autenticacao import autenticar, iniciar_sessao, token_csrf, utilizador_atual, validar_csrf
 from bd import ligar_bd
@@ -133,29 +134,57 @@ def pagina_verificacoes(request: Request, utilizador=Depends(utilizador_atual)):
 # ----------------------------------------------------------------------------- recomendações (fase 7)
 
 @router.get("/recomendacoes", response_class=HTMLResponse)
-def pagina_recomendacoes(request: Request, utilizador=Depends(utilizador_atual)):
+def pagina_recomendacoes(request: Request, dias: int = analise.DIAS_ANALISE, utilizador=Depends(utilizador_atual)):
+    if dias not in analise.DIAS_PERMITIDOS:
+        dias = analise.DIAS_ANALISE
     with ligar_bd() as conn:
-        contexto = {"analises": analise.analisar_todos(conn), "decisoes": analise.historico_decisoes(conn),
-                    "dias": analise.DIAS_ANALISE}
+        analises = analise.analisar_todos(conn, dias)
+        contexto = {"analises": analises, "global": analise.comparacao_global(analises),
+                    "decisoes": analise.historico_decisoes(conn), "dias": dias,
+                    "dias_permitidos": analise.DIAS_PERMITIDOS}
     return mostrar(request, "recomendacoes.html", contexto)
 
 
 @router.post("/recomendacoes/{servico_id}")
 def decidir_recomendacao(request: Request, servico_id: int, decisao: str = Form(""),
                          politica_sugerida: str = Form(""), nota: str = Form(""), csrf_token: str = Form(""),
-                         utilizador=Depends(utilizador_atual)):
+                         dias: int = Form(analise.DIAS_ANALISE), utilizador=Depends(utilizador_atual)):
     validar_csrf(request, csrf_token)
+    if dias not in analise.DIAS_PERMITIDOS:
+        dias = analise.DIAS_ANALISE
     if decisao not in ("aprovar", "rejeitar"):
         request.session["aviso"] = "Escolha aprovar ou rejeitar."
         return RedirectResponse("/recomendacoes", status_code=303)
     with ligar_bd() as conn:
         try:
             nome = analise.decidir(conn, servico_id, decisao == "aprovar", politica_sugerida,
-                                   utilizador["username"], nota)
+                                   utilizador["username"], nota, dias)
         except analise.DecisaoInvalida as erro:
             conn.rollback()
             request.session["aviso"] = str(erro)
-            return RedirectResponse("/recomendacoes", status_code=303)
+            return RedirectResponse(f"/recomendacoes?dias={dias}", status_code=303)
     request.session["aviso"] = (f"{nome}: política {politica_sugerida} aplicada." if decisao == "aprovar"
                                 else f"{nome}: sugestão rejeitada.")
-    return RedirectResponse("/recomendacoes", status_code=303)
+    return RedirectResponse(f"/recomendacoes?dias={dias}", status_code=303)
+
+
+# ----------------------------------------------------------------------------- importação CSV (fase 8b)
+
+@router.get("/importar", response_class=HTMLResponse)
+def pagina_importar(request: Request, utilizador=Depends(utilizador_atual)):
+    return mostrar(request, "importar.html", {"erro": None, "erros": [], "resultado": None})
+
+
+@router.post("/importar", response_class=HTMLResponse)
+async def importar_csv(request: Request, ficheiro: UploadFile = File(...), csrf_token: str = Form(""),
+                       utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    conteudo = await ficheiro.read(importacao.MAX_BYTES + 1)
+    try:
+        linhas = importacao.ler_csv(conteudo)
+    except importacao.ImportacaoInvalida as erro:
+        return mostrar(request, "importar.html", {"erro": str(erro), "erros": erro.erros, "resultado": None},
+                       codigo=400)
+    with ligar_bd() as conn:
+        resultado = importacao.importar(conn, linhas)
+    return mostrar(request, "importar.html", {"erro": None, "erros": [], "resultado": resultado})

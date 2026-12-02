@@ -13,12 +13,13 @@ melhor no seu histórico real. Página **Recomendações** (`app/recomendacao.py
 1. **O técnico ensina a app.** Ao fechar um ticket, indica se era um **problema real** ou um **falso alerta**.
 2. **Episódios.** O histórico ok/falha de cada serviço (últimos 7 dias) é dividido em episódios de falha:
    um episódio começa numa falha e acaba com 3 verificações ok seguidas, ou com um "ok" definitivo
-   da fonte (ex.: "resolved" do Alertmanager) — a regra da recuperação. A duração vai da 1.ª falha até
-   o serviço voltar.
+   da fonte (ex.: "resolved" do Alertmanager) — a regra da recuperação.
 3. **Rótulos.** Cada episódio é **real** ou **falso**:
    - pela classificação do técnico, se o episódio pertence a um ticket fechado;
-   - sem classificação, automaticamente: recuperou sozinho em menos de 2 minutos → falso;
-     falhou mais tempo (ou ainda está a falhar) → real, por prudência.
+   - sem classificação, automaticamente: esteve **até 2 minutos em falha** e recuperou sozinho → falso;
+     mais tempo em falha (ou ainda a falhar) → real, por prudência. O "tempo em falha" é a soma, para
+     cada falha, do tempo até à verificação seguinte, por isso a regra vale igual com verificações de
+     15 s, de 1 minuto ou com o "resolved" do Alertmanager.
 4. **Repetição do histórico.** Para cada política (A, B, C) a app calcula em que episódios teria aberto
    ticket: falsos alertas, problemas reais detetados e perdidos, atraso médio a detetar.
 5. **Sugestão**, com três regras:
@@ -34,6 +35,27 @@ Exemplo (testado): um serviço "normal" (política H → C) com 5 falhas aos par
 A política C abriu 6 tickets; o técnico fechou 5 como falso alerta e 1 como real. A app mostra que a
 política B teria aberto só 1 ticket (o real), sem perder nenhum problema, detetando-o 15 s mais tarde,
 e sugere B. Depois de aprovada, novas falhas aos pares já não abrem tickets.
+
+A página tem um seletor de período (1, 7, 30 ou 90 dias) e uma **comparação global**: o que cada política
+teria feito somando todos os serviços, e o que a configuração atual fez.
+
+### Importar histórico (CSV)
+
+Para comparar as políticas com dados do passado (ex.: exportados de outra ferramenta), na página
+**Importar** ou em `POST /api/importar`. Formato: `quando,servico,estado,detalhe` (ISO 8601; sem fuso
+horário = hora de Portugal). O histórico importado **não abre tickets**, só entra na análise.
+Importação tudo-ou-nada (com erros, nada é importado e indicam-se as linhas) e sem duplicados.
+
+Histórico fictício de exemplo (3 dias, 3 serviços), na pasta do projeto (PowerShell 7):
+
+```powershell
+docker compose exec app python exemplos/gerar_historico.py > historico.csv
+$h = @{ "X-API-Key" = "chave-lab-2026" }
+Invoke-RestMethod -Method Post http://localhost:8080/api/importar -Headers $h -Form @{ ficheiro = Get-Item historico.csv } | ConvertTo-Json
+```
+
+Ou gerar o ficheiro e escolhê-lo na página **Importar**. Como não há tickets classificados por técnicos
+nesse histórico, a página mostra a comparação mas não faz sugestões (é preciso que técnicos classifiquem).
 
 Quando um ticket é reaberto várias vezes antes de ser fechado, a classificação do técnico vale para
 todos os episódios desse ticket.
@@ -60,7 +82,7 @@ Até 17/12 (caminho principal):
 Até 30/12:
 
 - [x] Fase 8a — Integração com Prometheus/Alertmanager (CPU, memória, disco)
-- [ ] Fase 8b — Importação CSV de histórico e comparação global de políticas
+- [x] Fase 8b — Importação CSV de histórico e comparação global de políticas
 - [ ] Fase 9 — Passagem de turno, resumo de resolução e sugestões de runbook
 - [ ] Fase 10 — Severidade que sobe com o tempo
 - [ ] Fase 11 — Dashboard Grafana
@@ -326,7 +348,9 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | `/api/integracoes/alertmanager` | POST | Recebe os alertas do Alertmanager (webhook "version 4") |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
 | `/recomendacoes` | — | Página: análise por serviço, aprovar / rejeitar sugestões, decisões |
-| `/api/recomendacoes` | GET | A mesma análise em JSON (aprovar só nas páginas, por uma pessoa) |
+| `/api/recomendacoes` | GET | A mesma análise em JSON, com a comparação global (`?dias=1`, `7`, `30` ou `90`) |
+| `/importar` | — | Página: importar histórico CSV |
+| `/api/importar` | POST | Importa histórico CSV (campo `ficheiro`, multipart) |
 | `/api/tickets` | GET | Lista os tickets (`?estado=ativo`, `aberto`, `recuperado` ou `fechado`) |
 | `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
@@ -349,13 +373,14 @@ app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
 app/motor.py         motor de decisão: eventos de estado e ocorrências
 app/politicas.py     políticas de alerta A, B, C e H
 app/recomendacao.py  recomendação: episódios, rótulos, repetição do histórico, sugestão (sem base de dados)
-app/analise.py       liga a recomendação aos dados de cada serviço; aprovar / rejeitar
+app/analise.py       liga a recomendação aos dados de cada serviço; comparação global; aprovar / rejeitar
+app/importacao.py    importação de histórico CSV (validação, tudo-ou-nada, sem duplicados)
 app/verificacoes.py  verificações da sonda: http, tcp, tls
 app/sonda.py         sonda (contentor próprio): corre as verificações e envia os resultados ao motor
 app/lab.py           laboratório de testes (contentor próprio): serviços que falham de propósito
 app/tests/           testes automáticos (pytest)
 prometheus/          perfil opcional: Prometheus, Alertmanager, node_exporter e as regras de alerta
-app/exemplos/        alerta de exemplo do Wazuh com Suricata
+app/exemplos/        alerta de exemplo do Wazuh com Suricata; gerador de histórico fictício (CSV)
 ```
 
 ## Testes automáticos

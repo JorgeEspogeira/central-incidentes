@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block titulo %}Importar histórico — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>Importar histórico (CSV)</h1>
+<p class="nota">Para comparar as políticas com dados do passado (ex.: exportados de outra ferramenta de monitorização).
+  O histórico importado <strong>não abre tickets</strong>: aparece só na página
+  <a href="/recomendacoes?dias=7">Recomendações</a>. Importar o mesmo ficheiro duas vezes não duplica dados.</p>
+
+{% if resultado %}
+<p class="aviso">Importadas {{ resultado.importadas }} de {{ resultado.linhas }} linhas
+  ({{ resultado.repetidas }} já existiam) · {{ resultado.servicos }} serviço(s), {{ resultado.servicos_novos }} novo(s).
+  <a href="/recomendacoes?dias=7">Ver recomendações</a></p>
+{% endif %}
+{% if erro %}
+<p class="erro">{{ erro }}</p>
+{% if erros %}<ul>{% for e in erros %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
+
+<form method="post" action="/importar" enctype="multipart/form-data" class="fecho">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label for="ficheiro">Ficheiro CSV (UTF-8, até 5 MB)</label>
+  <input id="ficheiro" name="ficheiro" type="file" accept=".csv,text/csv" required>
+  <button type="submit">Importar</button>
+</form>
+
+<h2>Formato</h2>
+<pre>quando,servico,estado,detalhe
+2026-12-01T10:00:00Z,crm,ok,
+2026-12-01 10:01:00,crm,falha,HTTP 503</pre>
+<p class="nota"><code>quando</code> em ISO 8601 (sem fuso horário = hora de Portugal) ·
+  <code>estado</code>: ok ou falha · <code>detalhe</code> opcional · separador vírgula ou ponto e vírgula.</p>
+{% endblock %}

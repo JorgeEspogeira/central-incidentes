@@ -10,12 +10,13 @@ Tudo aqui são funções sem base de dados: com os mesmos dados dão sempre a me
 Passos:
   1. episódios  — o histórico ok/falha é dividido em episódios de falha: um episódio começa numa falha
                   e acaba com 3 verificações ok seguidas, ou com um "ok" definitivo da fonte (ex.: "resolved"
-                  do Alertmanager) — a mesma regra da recuperação dos tickets. A duração vai da 1.ª falha
-                  até ao 1.º ok que iniciou a recuperação.
+                  do Alertmanager) — a mesma regra da recuperação dos tickets.
   2. rótulos    — cada episódio é "real" ou "falso":
                   * pelo técnico: se algum evento do episódio pertence a um ticket fechado com classificação;
-                  * automático (quando não há classificação): recuperou sozinho em menos de 2 minutos
-                    -> falso; falhou mais tempo (ou ainda está a falhar) -> real (por prudência).
+                  * automático (quando não há classificação): esteve no máximo 2 minutos em falha e
+                    recuperou sozinho -> falso; mais tempo em falha (ou ainda a falhar) -> real (por prudência).
+                    "Tempo em falha" = soma, para cada falha, do tempo até à verificação seguinte; assim a
+                    regra não depende do intervalo entre verificações (15 s, 1 min, ou o "resolved" do Alertmanager).
   3. simulação  — para cada política, em que episódios teria aberto ticket e com que atraso.
   4. sugestão   — entre as políticas que perdem menos problemas reais, a que abre menos falsos alertas;
                   em empate, a mais rápida a detetar; em empate, a atual (não mudar sem ganho).
@@ -27,7 +28,7 @@ from dataclasses import dataclass, field
 from politicas import JANELA, POLITICAS, H_POR_CRITICIDADE
 
 OKS_PARA_RECUPERAR = 3
-FALSO_SE_MENOS_DE_S = 120            # rótulo automático: recuperou sozinho em menos de 2 minutos
+FALSO_ATE_S = 120                    # rótulo automático: até 2 minutos em falha e recuperou sozinho -> falso
 MIN_EPISODIOS = 5                    # dados mínimos para sugerir uma mudança
 MIN_CLASSIFICADOS = 2                # ... dos quais classificados por técnicos (o técnico ensina a app)
 CANDIDATAS = ("A", "B", "C")         # H é só uma escolha entre A, B e C conforme a criticidade
@@ -39,7 +40,7 @@ class Episodio:
     fim: int                         # índice do último evento (a 3.ª verificação ok, ou o último se em curso)
     em_curso: bool
     falhas: int
-    duracao_s: float                 # da 1.ª falha ao 1.º ok da recuperação (ou ao último evento, se em curso)
+    duracao_s: float                 # tempo em falha: soma, por falha, do tempo até à verificação seguinte
     rotulo: str = ""                 # "real" ou "falso"
     origem_rotulo: str = ""          # "tecnico" ou "automatico"
 
@@ -85,9 +86,9 @@ def dividir_episodios(eventos):
 
 
 def fechar_episodio(eventos, atual, fim, em_curso):
-    # Até ao 1.º ok depois da última falha (quando o serviço voltou), ou até ao último evento se em curso.
-    ate = fim if em_curso else atual["ultima_falha"] + 1
-    duracao = (eventos[ate]["quando"] - eventos[atual["inicio"]]["quando"]).total_seconds()
+    duracao = sum((eventos[i + 1]["quando"] - eventos[i]["quando"]).total_seconds()
+                  for i in range(atual["inicio"], min(fim, len(eventos) - 1) + 1)
+                  if eventos[i]["estado"] == "falha" and i + 1 < len(eventos))
     return Episodio(inicio=atual["inicio"], fim=fim, em_curso=em_curso, falhas=atual["falhas"], duracao_s=duracao)
 
 
@@ -99,7 +100,7 @@ def rotular(episodios, eventos, classificacao_ticket):
         if do_tecnico:
             ep.rotulo = "real" if "real" in do_tecnico else "falso"
             ep.origem_rotulo = "tecnico"
-        elif ep.em_curso or ep.duracao_s >= FALSO_SE_MENOS_DE_S:
+        elif ep.em_curso or ep.duracao_s > FALSO_ATE_S:
             ep.rotulo, ep.origem_rotulo = "real", "automatico"
         else:
             ep.rotulo, ep.origem_rotulo = "falso", "automatico"

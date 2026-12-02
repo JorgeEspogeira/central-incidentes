@@ -104,3 +104,10 @@ def test_ok_definitivo_fecha_o_episodio_logo():
           {"estado": "falha", "quando": T0 + timedelta(minutes=9)}, {"estado": "ok", "quando": T0 + timedelta(minutes=9, seconds=40), "definitivo": True}]
     eps = rotular(dividir_episodios(ev), ev, {})
     assert [(e.em_curso, e.duracao_s, e.rotulo) for e in eps] == [(False, 300, "real"), (False, 40, "falso")]
+
+
+def test_tempo_em_falha_nao_depende_do_intervalo():
+    # Verificações de minuto a minuto: falhas aos pares (2 min em falha) são falsas; 3 seguidas (3 min) são reais.
+    ev = historico("..F.F......F..F......FFF.....", passo_s=60)
+    eps = rotular(dividir_episodios(ev), ev, {})
+    assert [(e.duracao_s, e.rotulo) for e in eps] == [(120, "falso"), (120, "falso"), (180, "real")]

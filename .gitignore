@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+
+# Histórico de exemplo gerado localmente (exemplos/gerar_historico.py)
+historico.csv

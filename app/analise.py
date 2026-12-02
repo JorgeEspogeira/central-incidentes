@@ -7,15 +7,16 @@ from psycopg.types.json import Jsonb
 import recomendacao as rec
 from politicas import NOMES_POLITICAS
 
-DIAS_ANALISE = 7       # histórico analisado: últimos 7 dias
+DIAS_ANALISE = 7       # histórico analisado por omissão: últimos 7 dias
+DIAS_PERMITIDOS = (1, 7, 30, 90)
 
 
-def analisar_servico(conn, servico):
+def analisar_servico(conn, servico, dias=DIAS_ANALISE):
     eventos = conn.execute(
         """SELECT estado, recebido_em AS quando, ticket_id, chave, definitivo FROM eventos
            WHERE servico_id = %s AND tipo = 'estado' AND recebido_em >= now() - make_interval(days => %s)
            ORDER BY recebido_em, id""",
-        (servico["id"], DIAS_ANALISE),
+        (servico["id"], dias),
     ).fetchall()
     if not eventos:
         return None
@@ -55,7 +56,7 @@ def analisar_servico(conn, servico):
     return {
         "servico_id": servico["id"], "servico": servico["nome"], "criticidade": servico["criticidade"],
         "politica": servico["politica"], "efetiva": rec.efetiva(servico["politica"], servico["criticidade"]),
-        "eventos": len(eventos), "dias": DIAS_ANALISE,
+        "eventos": len(eventos), "dias": dias,
         "episodios": len(todos_episodios),
         "reais": sum(1 for e in todos_episodios if e.rotulo == "real"),
         "falsos": sum(1 for e in todos_episodios if e.rotulo == "falso"),
@@ -68,25 +69,43 @@ def analisar_servico(conn, servico):
     }
 
 
-def analisar_todos(conn):
+def analisar_todos(conn, dias=DIAS_ANALISE):
     servicos = conn.execute("SELECT id, nome, criticidade, politica FROM servicos ORDER BY nome").fetchall()
-    analises = [a for a in (analisar_servico(conn, s) for s in servicos) if a]
+    analises = [a for a in (analisar_servico(conn, s, dias) for s in servicos) if a]
     # Primeiro os que têm sugestão, depois os que têm falhas; os sem falhas aparecem no fim.
     return sorted(analises, key=lambda a: (a["sugestao"] is None, a["episodios"] == 0, a["servico"]))
+
+
+def comparacao_global(analises):
+    """Soma, para todos os serviços, o que cada política teria feito; e o que a configuração atual
+    (a política de cada serviço) fez. Útil para a nota técnica: quanto ruído se poupa no total."""
+    linhas = {}
+    for p in rec.CANDIDATAS + ("atual",):
+        total = {"politica": p, "tickets": 0, "falsos": 0, "reais_detetados": 0, "reais_perdidos": 0, "_atrasos": []}
+        for a in analises:
+            r = next(x for x in a["resultados"] if x["politica"] == (a["efetiva"] if p == "atual" else p))
+            for campo in ("tickets", "falsos", "reais_detetados", "reais_perdidos"):
+                total[campo] += r[campo]
+            if r["atraso_medio_s"] is not None:
+                total["_atrasos"] += [r["atraso_medio_s"]] * r["reais_detetados"]
+        atrasos = total.pop("_atrasos")
+        total["atraso_medio_s"] = round(sum(atrasos) / len(atrasos)) if atrasos else None
+        linhas[p] = total
+    return linhas
 
 
 class DecisaoInvalida(ValueError):
     pass
 
 
-def decidir(conn, servico_id, aprovar, politica_sugerida, utilizador, nota=""):
+def decidir(conn, servico_id, aprovar, politica_sugerida, utilizador, nota="", dias=DIAS_ANALISE):
     """Aprova ou rejeita a sugestão. Volta a calcular a análise antes de aplicar, para nunca aplicar
     uma sugestão que entretanto deixou de ser válida (ex.: chegaram dados novos)."""
     servico = conn.execute("SELECT id, nome, criticidade, politica FROM servicos WHERE id = %s FOR UPDATE",
                            (servico_id,)).fetchone()
     if servico is None:
         raise DecisaoInvalida("Serviço não encontrado.")
-    analise = analisar_servico(conn, servico)
+    analise = analisar_servico(conn, servico, dias)
     if not analise or analise["sugestao"] != politica_sugerida:
         raise DecisaoInvalida("A sugestão mudou entretanto (chegaram dados novos). Reveja a análise.")
     conn.execute(
@@ -107,4 +126,5 @@ def historico_decisoes(conn, limite=20):
            ORDER BY d.decidida_em DESC LIMIT %s""", (limite,)).fetchall()
 
 
-__all__ = ["analisar_todos", "analisar_servico", "decidir", "historico_decisoes", "NOMES_POLITICAS"]
+__all__ = ["analisar_todos", "analisar_servico", "comparacao_global", "decidir", "historico_decisoes",
+           "NOMES_POLITICAS"]

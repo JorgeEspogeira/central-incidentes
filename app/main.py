@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from typing import Literal, Optional
 
 import psycopg
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import APIKeyHeader
@@ -33,6 +33,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import analise
 import consultas
+import importacao
 import paginas
 from adaptadores import alertmanager, generico, wazuh
 from autenticacao import LoginNecessario
@@ -327,14 +328,33 @@ def ver_ticket(ticket_id: int):
     return ticket
 
 
+# ----------------------------------------------------------------------------- API: importação CSV
+
+@app.post("/api/importar", status_code=201, dependencies=[Depends(exigir_chave)])
+async def importar_historico(ficheiro: UploadFile = File(...)):
+    """Importa histórico em CSV (quando, servico, estado, detalhe) só como histórico: não abre tickets.
+    Tudo ou nada: com erros, não importa nada e devolve as linhas com erro."""
+    conteudo = await ficheiro.read(importacao.MAX_BYTES + 1)
+    try:
+        linhas = importacao.ler_csv(conteudo)
+    except importacao.ImportacaoInvalida as erro:
+        raise HTTPException(status_code=422, detail={"mensagem": str(erro), "erros": erro.erros})
+    with ligar_bd() as conn:
+        return importacao.importar(conn, linhas)
+
+
 # ----------------------------------------------------------------------------- API: recomendações
 
 @app.get("/api/recomendacoes", dependencies=[Depends(exigir_leitura)])
-def listar_recomendacoes():
-    """Para cada serviço: o que cada política teria feito no histórico e a sugestão (se houver).
-    Aprovar ou rejeitar faz-se nas páginas web, por uma pessoa."""
+def listar_recomendacoes(dias: int = analise.DIAS_ANALISE):
+    """Para cada serviço: o que cada política teria feito no histórico e a sugestão (se houver),
+    e a comparação global. Aprovar ou rejeitar faz-se nas páginas web, por uma pessoa.
+    dias: 1, 7, 30 ou 90."""
+    if dias not in analise.DIAS_PERMITIDOS:
+        raise HTTPException(status_code=422, detail="dias tem de ser 1, 7, 30 ou 90.")
     with ligar_bd() as conn:
-        return analise.analisar_todos(conn)
+        analises = analise.analisar_todos(conn, dias)
+    return {"dias": dias, "global": analise.comparacao_global(analises), "servicos": analises}
 
 
 # ----------------------------------------------------------------------------- saúde

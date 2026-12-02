@@ -2,10 +2,28 @@
 {% block titulo %}Recomendações — Central de Incidentes{% endblock %}
 {% block conteudo %}
 <h1>Recomendações de política</h1>
+<p class="filtros">Período:
+  {% for d in dias_permitidos %}<a href="/recomendacoes?dias={{ d }}" {% if d == dias %}class="ativo"{% endif %}>{{ d }} {{ "dia" if d == 1 else "dias" }}</a>{% endfor %}
+</p>
 <p class="nota">Para cada serviço, a app repete o histórico dos últimos {{ dias }} dias com cada política e mostra o que
   teria acontecido. Cada episódio de falha conta como <strong>real</strong> ou <strong>falso</strong>: pela classificação
-  do técnico ao fechar o ticket ou, sem classificação, automaticamente (recuperou sozinho em menos de 2 minutos = falso).
+  do técnico ao fechar o ticket ou, sem classificação, automaticamente (esteve até 2 minutos em falha e recuperou sozinho = falso).
   Só se sugere uma política que não perde mais problemas reais. Nada muda sem aprovação.</p>
+
+{% if analises %}
+<h2>Comparação global ({{ analises | length }} serviços)</h2>
+<table>
+  <tr><th>Se todos os serviços usassem…</th><th>Tickets</th><th>Falsos alertas</th><th>Problemas reais detetados</th>
+      <th>Problemas reais perdidos</th><th>Atraso médio a detetar</th></tr>
+  {% for chave, nome in [("A", NOMES_POLITICAS["A"]), ("B", NOMES_POLITICAS["B"]), ("C", NOMES_POLITICAS["C"]),
+                         ("atual", "Configuração atual (a política de cada serviço)")] %}
+  {% set g = global[chave] %}
+  <tr class="{% if chave == 'atual' %}atual{% endif %}"><td>{{ nome }}</td><td>{{ g.tickets }}</td><td>{{ g.falsos }}</td>
+      <td>{{ g.reais_detetados }}</td><td>{% if g.reais_perdidos %}<span class="erro">{{ g.reais_perdidos }}</span>{% else %}0{% endif %}</td>
+      <td>{% if g.atraso_medio_s is not none %}{{ g.atraso_medio_s }} s{% else %}—{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
 
 {% set sem_falhas = analises | selectattr("episodios", "equalto", 0) | map(attribute="servico") | list %}
 {% for a in analises if a.episodios > 0 %}
@@ -34,6 +52,7 @@
     <form method="post" action="/recomendacoes/{{ a.servico_id }}">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <input type="hidden" name="politica_sugerida" value="{{ a.sugestao }}">
+      <input type="hidden" name="dias" value="{{ dias }}">
       <label for="nota-{{ a.servico_id }}">Nota (opcional)</label>
       <input id="nota-{{ a.servico_id }}" name="nota" maxlength="1000">
       <button type="submit" name="decisao" value="aprovar">Aprovar</button>
