@@ -33,7 +33,7 @@ Até 17/12 (caminho principal):
 - [x] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
 - [x] Fase 3b — Modelo de eventos para várias fontes: estado e ocorrência, adaptadores, Wazuh (com Suricata)
 - [x] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
-- [ ] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
+- [x] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
 - [ ] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
 - [ ] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
 
@@ -85,7 +85,27 @@ Não há tickets duplicados, por duas razões:
   dois alertas que chegam ao mesmo tempo são tratados um de cada vez
   (testado com 20 alertas em paralelo: 1 ticket, 20 eventos anexados).
 
-Políticas disponíveis por agora: **A** (abre à primeira falha).
+### Políticas (eventos de estado)
+
+Cada serviço tem a sua política (por omissão **H**). As políticas são funções sem base de dados
+(`app/politicas.py`): com os mesmos dados dão sempre a mesma resposta.
+
+| Política | Abre ticket quando… | Bom para |
+|----------|---------------------|----------|
+| **A** | a última verificação falhou | serviços críticos: reage logo, mas abre mais falsos alertas |
+| **B** | há 3 falhas seguidas | serviços pouco importantes ou muito instáveis: ignora falhas soltas |
+| **C** | há 2 falhas nas últimas 5 (e a última é falha) | meio-termo: apanha serviços que falham de forma intermitente |
+| **H** | conforme a criticidade: crítico → A, normal → C, baixo → B | ponto de partida razoável para todos |
+
+A política e a criticidade de um serviço mudam-se com `PATCH /api/servicos/{nome}`.
+
+### Recuperação e reabertura
+
+- Um ticket de estado com **3 verificações "ok" seguidas** passa a **recuperado**. Não fecha sozinho:
+  continua à espera que uma pessoa o feche e o classifique (real / falso alerta).
+- Se um ticket recuperado **voltar a falhar**, é **reaberto** (não se cria outro) e conta-se a reabertura.
+- Depois de fechado, uma nova falha segue a política e pode abrir um ticket novo.
+- Os eventos que a política analisou para abrir o ticket ficam no histórico desse ticket.
 
 ## Páginas web e fecho dos tickets
 
@@ -119,7 +139,7 @@ Há dois tipos de evento:
 
 | Tipo | Exemplos | Quando abre ticket | Recuperação |
 |------|----------|--------------------|-------------|
-| **estado** (ok / falha) | sonda, API genérica, Prometheus | a política do serviço decide (por agora, A) | sim (fase 5) |
+| **estado** (ok / falha) | sonda, API genérica, Prometheus | a política do serviço decide (A, B, C ou H) | sim: 3 "ok" seguidos |
 | **ocorrência** | Wazuh, Suricata (via Wazuh) | severidade alta/crítica: logo; senão, 5 iguais em 10 min | não: fecha sempre uma pessoa |
 
 Todos os eventos têm: fonte, severidade (baixa / média / alta / crítica), chave de agrupamento
@@ -180,8 +200,8 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/servicos -Headers $h -C
 # Enviar um evento de falha (a resposta mostra a decisão do motor)
 Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h -ContentType "application/json" -Body '{"servico":"site-loja","estado":"falha","detalhe":"HTTP 503"}' | ConvertTo-Json
 
-# Ver os tickets abertos
-Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" -Headers $h | ConvertTo-Json
+# Ver os tickets ativos (abertos e recuperados)
+Invoke-RestMethod "http://localhost:8080/api/tickets?estado=ativo" -Headers $h | ConvertTo-Json
 
 # Enviar o alerta de exemplo do Wazuh/Suricata (na pasta do projeto).
 # A 1.ª vez fica "registado"; repetir o mesmo ficheiro dá "repetido" (é o mesmo alerta).
@@ -191,12 +211,13 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | Rota | Método | O que faz |
 |------|--------|-----------|
 | `/login`, `/`, `/tickets`, `/tickets/{id}` | — | Páginas web (login, painel, lista e detalhe de tickets, fecho) |
-| `/api/servicos` | POST | Regista um serviço (`nome`, `criticidade`: critico / normal / baixo) |
+| `/api/servicos` | POST | Regista um serviço (`nome`, `criticidade`: critico / normal / baixo, `politica`: A / B / C / H) |
+| `/api/servicos/{nome}` | PATCH | Muda a `criticidade` e/ou a `politica` (A / B / C / H) |
 | `/api/servicos` | GET | Lista os serviços com o último estado |
 | `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
 | `/api/eventos` | GET | Últimos eventos (`?servico=...&limite=...`) |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
-| `/api/tickets` | GET | Lista os tickets (`?estado=aberto` ou `fechado`) |
+| `/api/tickets` | GET | Lista os tickets (`?estado=ativo`, `aberto`, `recuperado` ou `fechado`) |
 | `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
 
@@ -216,7 +237,7 @@ app/modelo.py        formato interno único dos eventos
 app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)
 app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
 app/motor.py         motor de decisão: eventos de estado e ocorrências
-app/politicas.py     políticas de alerta (por agora, a política A)
+app/politicas.py     políticas de alerta A, B, C e H
 app/tests/           testes automáticos (pytest)
 app/exemplos/        alerta de exemplo do Wazuh com Suricata
 ```

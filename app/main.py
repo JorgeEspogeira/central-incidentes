@@ -124,6 +124,13 @@ logging.getLogger("uvicorn.access").addFilter(EsconderChaveNosLogs())
 class NovoServico(BaseModel):
     nome: str = Field(min_length=1, max_length=100, examples=["site-loja"])
     criticidade: Literal["critico", "normal", "baixo"] = "normal"
+    politica: Literal["A", "B", "C", "H"] = "H"
+
+
+class AlterarServico(BaseModel):
+    """Só os campos enviados são alterados."""
+    criticidade: Optional[Literal["critico", "normal", "baixo"]] = None
+    politica: Optional[Literal["A", "B", "C", "H"]] = None
 
 
 class NovoEvento(BaseModel):
@@ -140,11 +147,26 @@ def criar_servico(dados: NovoServico):
     try:
         with ligar_bd() as conn:
             linha = conn.execute(
-                "INSERT INTO servicos (nome, criticidade) VALUES (%s, %s) RETURNING id, nome, criticidade",
-                (nome, dados.criticidade),
+                """INSERT INTO servicos (nome, criticidade, politica) VALUES (%s, %s, %s)
+                   RETURNING id, nome, criticidade, politica""",
+                (nome, dados.criticidade, dados.politica),
             ).fetchone()
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail=f"Já existe o serviço '{nome}'.")
+    return linha
+
+
+@app.patch("/api/servicos/{nome}", dependencies=[Depends(exigir_chave)])
+def alterar_servico(nome: str, dados: AlterarServico):
+    """Muda a criticidade e/ou a política de um serviço (vale para os próximos eventos)."""
+    with ligar_bd() as conn:
+        linha = conn.execute(
+            """UPDATE servicos SET criticidade = COALESCE(%s, criticidade), politica = COALESCE(%s, politica)
+               WHERE nome = %s RETURNING id, nome, criticidade, politica""",
+            (dados.criticidade, dados.politica, nome),
+        ).fetchone()
+    if linha is None:
+        raise HTTPException(status_code=404, detail=f"O serviço '{nome}' não existe.")
     return linha
 
 
@@ -197,7 +219,8 @@ def listar_eventos(servico: Optional[str] = None, limite: int = 50):
 # ----------------------------------------------------------------------------- API: tickets
 
 @app.get("/api/tickets", dependencies=[Depends(exigir_leitura)])
-def listar_tickets(estado: Optional[Literal["aberto", "fechado"]] = None):
+def listar_tickets(estado: Optional[Literal["ativo", "aberto", "recuperado", "fechado"]] = None):
+    """estado=ativo: abertos e recuperados (ainda por fechar)."""
     with ligar_bd() as conn:
         return consultas.listar_tickets(conn, estado)
 

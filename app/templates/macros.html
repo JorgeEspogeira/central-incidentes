@@ -4,6 +4,13 @@
   {% else %}<span class="etiqueta ok">ok</span>{% endif %}
 {%- endmacro %}
 
+{% macro estado_ticket(t) -%}
+  {% if t.estado == 'fechado' %}fechado · {{ CLASSIFICACOES[t.classificacao] }}
+  {% elif t.estado == 'recuperado' %}<span class="etiqueta ok">recuperado</span> por fechar
+  {% else %}<span class="etiqueta falha">aberto</span>{% endif %}
+  {% if t.reaberturas %}<small>(reaberto {{ t.reaberturas }}×)</small>{% endif %}
+{%- endmacro %}
+
 {% macro severidade(valor) -%}
   <span class="sev sev-{{ valor }}">{{ NOMES[valor] }}</span>
 {%- endmacro %}
@@ -18,7 +25,7 @@
     <td>{{ severidade(t.severidade) }}</td>
     <td>{{ t.aberto_em | hora("%d/%m %H:%M") }}</td>
     <td>{{ t.n_eventos }}</td>
-    <td>{% if t.estado == 'fechado' %}fechado · {{ CLASSIFICACOES[t.classificacao] }}{% else %}aberto{% endif %}</td>
+    <td>{{ estado_ticket(t) }}</td>
   </tr>
   {% else %}
   <tr><td colspan="6">Nenhum ticket.</td></tr>

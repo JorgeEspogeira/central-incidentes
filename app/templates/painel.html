@@ -3,17 +3,17 @@
 {% block conteudo %}
 <h1>Painel</h1>
 
-<h2>Tickets abertos ({{ tickets | length }})</h2>
+<h2>Tickets ativos ({{ tickets | length }})</h2>
 {{ tabela_tickets(tickets) }}
 
 <h2>Serviços</h2>
 <table>
-  <tr><th>Serviço</th><th>Criticidade</th><th>Criado por</th><th>Último estado</th></tr>
+  <tr><th>Serviço</th><th>Criticidade</th><th>Política</th><th>Criado por</th><th>Último estado</th></tr>
   {% for s in servicos %}
-  <tr><td>{{ s.nome }}</td><td>{{ NOMES[s.criticidade] }}</td><td>{{ s.criado_por }}</td>
+  <tr><td>{{ s.nome }}</td><td>{{ NOMES[s.criticidade] }}</td><td>{{ NOMES_POLITICAS[s.politica] }}</td><td>{{ s.criado_por }}</td>
       <td>{% if s.ultimo_estado %}{{ estado_evento({'tipo': 'estado', 'estado': s.ultimo_estado}) }}{% else %}—{% endif %}</td></tr>
   {% else %}
-  <tr><td colspan="4">Ainda não há serviços.</td></tr>
+  <tr><td colspan="5">Ainda não há serviços.</td></tr>
   {% endfor %}
 </table>
 

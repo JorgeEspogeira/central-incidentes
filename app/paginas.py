@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import consultas
+from politicas import NOMES_POLITICAS
 from autenticacao import autenticar, iniciar_sessao, token_csrf, utilizador_atual, validar_csrf
 from bd import ligar_bd
 
@@ -28,6 +29,7 @@ def hora(valor, formato="%d/%m/%Y %H:%M:%S"):
 
 templates.env.filters["hora"] = hora
 templates.env.globals["CLASSIFICACOES"] = consultas.CLASSIFICACOES
+templates.env.globals["NOMES_POLITICAS"] = NOMES_POLITICAS
 # Os valores na base de dados não têm acentos (mais simples de validar); aqui ficam os nomes a mostrar.
 templates.env.globals["NOMES"] = {"baixa": "baixa", "media": "média", "alta": "alta", "critica": "crítica",
                                   "critico": "crítico", "normal": "normal", "baixo": "baixo"}
@@ -75,7 +77,7 @@ def sair(request: Request, csrf_token: str = Form("")):
 def painel(request: Request, utilizador=Depends(utilizador_atual)):
     with ligar_bd() as conn:
         contexto = {
-            "tickets": consultas.listar_tickets(conn, estado="aberto"),
+            "tickets": consultas.listar_tickets(conn, estado="ativo"),
             "servicos": consultas.listar_servicos(conn),
             "eventos": consultas.listar_eventos(conn, limite=15),
         }
@@ -84,7 +86,7 @@ def painel(request: Request, utilizador=Depends(utilizador_atual)):
 
 @router.get("/tickets", response_class=HTMLResponse)
 def lista_tickets(request: Request, estado: Optional[str] = None, utilizador=Depends(utilizador_atual)):
-    if estado not in (None, "aberto", "fechado"):
+    if estado not in consultas.FILTROS_TICKETS:
         estado = None
     with ligar_bd() as conn:
         tickets = consultas.listar_tickets(conn, estado=estado)

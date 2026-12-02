@@ -32,7 +32,7 @@ def registar_evento(conn, ev: EventoNormalizado, criar_servico: bool = False) ->
     # FOR UPDATE bloqueia o serviço até ao fim da transação: dois eventos do mesmo
     # serviço que cheguem ao mesmo tempo são decididos um de cada vez.
     servico = conn.execute(
-        "SELECT id, nome, criticidade FROM servicos WHERE nome = %s FOR UPDATE", (ev.servico,)
+        "SELECT id, nome, criticidade, politica FROM servicos WHERE nome = %s FOR UPDATE", (ev.servico,)
     ).fetchone()
     if servico is None:
         raise ServicoDesconhecido(ev.servico)

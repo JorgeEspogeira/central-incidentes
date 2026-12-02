@@ -117,6 +117,22 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- Fase 5: cada serviço tem a sua política (A, B, C ou H). Por omissão H (conforme a criticidade).
+ALTER TABLE servicos ADD COLUMN IF NOT EXISTS politica text NOT NULL DEFAULT 'H'
+    CHECK (politica IN ('A', 'B', 'C', 'H'));
+
+-- Fase 5: um ticket de estado pode ficar "recuperado" (3 verificações ok seguidas), mas continua
+-- à espera que uma pessoa o feche. Se voltar a falhar, é reaberto (não se cria outro ticket).
+ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_estado_check;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tickets_estado_valido') THEN
+        ALTER TABLE tickets ADD CONSTRAINT tickets_estado_valido
+            CHECK (estado IN ('aberto', 'recuperado', 'fechado'));
+    END IF;
+END $$;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS recuperado_em timestamptz;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS reaberturas integer NOT NULL DEFAULT 0;
+
 -- Utilizadores das páginas web (técnicos de turno).
 CREATE TABLE IF NOT EXISTS utilizadores (
     username   text PRIMARY KEY,

@@ -2,17 +2,20 @@
 
 Para cada evento, o motor faz duas perguntas, por esta ordem:
 
-  1. Já existe um ticket aberto para este serviço e esta chave?
-     -> Sim: o evento é anexado a esse ticket (não se cria outro).
+  1. Já existe um ticket ativo (aberto ou recuperado) para este serviço e esta chave?
+     -> Sim: o evento é anexado a esse ticket (não se cria outro). Nos eventos de estado:
+          * 3 "ok" seguidos num ticket aberto  -> o ticket passa a "recuperado";
+          * uma "falha" num ticket recuperado  -> o ticket é reaberto ("voltou a falhar").
+        O ticket nunca é fechado automaticamente: fechar é sempre de uma pessoa.
   2. Se não existe, deve abrir-se um ticket?
-     -> Eventos de ESTADO (ok/falha): decide a política (A, B, C, H) com as últimas verificações.
+     -> Eventos de ESTADO (ok/falha): decide a política do serviço (A, B, C ou H).
      -> OCORRÊNCIAS (Wazuh, Suricata, ...): decide a severidade e a quantidade num intervalo de tempo.
 """
 
 from politicas import JANELA, POLITICAS
 
-# Por agora todos os serviços usam a política A. Na fase 5 cada serviço terá a sua.
-POLITICA_ATUAL = "A"
+# Quantos "ok" seguidos são precisos para considerar um serviço recuperado.
+OKS_PARA_RECUPERAR = 3
 
 # Ocorrências: abre ticket logo se a severidade for alta ou crítica;
 # senão, só quando houver LIMITE_OCORRENCIAS da mesma chave em JANELA_MINUTOS.
@@ -28,15 +31,19 @@ def processar_evento(conn, servico, evento):
     (SELECT ... FOR UPDATE), para que dois eventos do mesmo serviço não sejam
     decididos ao mesmo tempo.
     """
-    # Pergunta 1: há um ticket aberto para este serviço e esta chave?
+    # Pergunta 1: há um ticket ativo para este serviço e esta chave?
     ticket = conn.execute(
-        "SELECT id FROM tickets WHERE servico_id = %s AND chave = %s AND estado <> 'fechado'",
+        "SELECT id, estado FROM tickets WHERE servico_id = %s AND chave = %s AND estado <> 'fechado'",
         (servico["id"], evento["chave"]),
     ).fetchone()
     if ticket:
         anexar(conn, evento["id"], ticket["id"])
+        if evento["tipo"] == "estado":
+            mudanca = atualizar_ticket_de_estado(conn, servico, ticket, evento)
+            if mudanca:
+                return mudanca
         return {"acao": "anexado_ao_ticket", "ticket_id": ticket["id"],
-                "motivo": "Já existe um ticket aberto para este serviço e este alerta."}
+                "motivo": "Já existe um ticket ativo para este serviço e este alerta."}
 
     # Pergunta 2: deve abrir-se um ticket?
     if evento["tipo"] == "estado":
@@ -64,20 +71,52 @@ def processar_evento(conn, servico, evento):
             (ticket["id"], servico["id"], evento["chave"], JANELA_MINUTOS),
         )
     else:
-        anexar(conn, evento["id"], ticket["id"])
+        # Anexa as verificações que a política analisou (ex.: as 2 falhas da política C),
+        # para o histórico do ticket mostrar porque abriu. As que já pertencem a outro ticket ficam onde estão.
+        conn.execute(
+            """UPDATE eventos SET ticket_id = %s
+               WHERE ticket_id IS NULL AND id IN (
+                   SELECT id FROM eventos WHERE servico_id = %s AND tipo = 'estado' AND chave = %s
+                   ORDER BY recebido_em DESC, id DESC LIMIT %s)""",
+            (ticket["id"], servico["id"], evento["chave"], JANELA),
+        )
     return {"acao": "ticket_criado", "ticket_id": ticket["id"], "motivo": motivo}
 
 
-def decidir_estado(conn, servico, evento):
-    """Eventos ok/falha: a política analisa as últimas verificações deste serviço."""
+def ultimos_estados(conn, servico, chave, quantos):
+    """Os últimos estados ok/falha do serviço, do mais recente para o mais antigo."""
     linhas = conn.execute(
         """SELECT estado FROM eventos WHERE servico_id = %s AND tipo = 'estado' AND chave = %s
            ORDER BY recebido_em DESC, id DESC LIMIT %s""",
-        (servico["id"], evento["chave"], JANELA),
+        (servico["id"], chave, quantos),
     ).fetchall()
-    estados = [linha["estado"] for linha in linhas]
-    abrir, motivo = POLITICAS[POLITICA_ATUAL](estados)
-    return abrir, POLITICA_ATUAL, motivo
+    return [linha["estado"] for linha in linhas]
+
+
+def decidir_estado(conn, servico, evento):
+    """Eventos ok/falha: a política do serviço analisa as últimas verificações."""
+    estados = ultimos_estados(conn, servico, evento["chave"], JANELA)
+    politica = servico["politica"]
+    abrir, motivo = POLITICAS[politica](estados, servico["criticidade"])
+    return abrir, politica, motivo
+
+
+def atualizar_ticket_de_estado(conn, servico, ticket, evento):
+    """Recuperação e reabertura de um ticket de estado. Devolve a decisão, ou None se nada mudou."""
+    if ticket["estado"] == "aberto" and evento["estado"] == "ok":
+        ultimos = ultimos_estados(conn, servico, evento["chave"], OKS_PARA_RECUPERAR)
+        if ultimos == ["ok"] * OKS_PARA_RECUPERAR:
+            conn.execute("UPDATE tickets SET estado = 'recuperado', recuperado_em = now() WHERE id = %s",
+                         (ticket["id"],))
+            return {"acao": "ticket_recuperado", "ticket_id": ticket["id"],
+                    "motivo": f"{OKS_PARA_RECUPERAR} verificações ok seguidas. "
+                              "O ticket continua à espera de ser fechado por uma pessoa."}
+    if ticket["estado"] == "recuperado" and evento["estado"] == "falha":
+        conn.execute("""UPDATE tickets SET estado = 'aberto', recuperado_em = NULL, reaberturas = reaberturas + 1
+                        WHERE id = %s""", (ticket["id"],))
+        return {"acao": "ticket_reaberto", "ticket_id": ticket["id"],
+                "motivo": "O serviço voltou a falhar depois de ter recuperado."}
+    return None
 
 
 def decidir_ocorrencia(conn, servico, evento):

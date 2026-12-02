@@ -1,16 +1,18 @@
 {% extends "base.html" %}
-{% from "macros.html" import estado_evento, severidade %}
+{% from "macros.html" import estado_evento, severidade, estado_ticket %}
 {% block titulo %}Ticket #{{ ticket.id }} — Central de Incidentes{% endblock %}
 {% block conteudo %}
 <h1>#{{ ticket.id }} · {{ ticket.titulo }}</h1>
 
 <dl class="ficha">
-  <dt>Estado</dt><dd>{{ ticket.estado }}</dd>
+  <dt>Estado</dt><dd>{{ estado_ticket(ticket) }}</dd>
   <dt>Serviço</dt><dd>{{ ticket.servico }}</dd>
   <dt>Severidade</dt><dd>{{ severidade(ticket.severidade) }}</dd>
   <dt>Tipo</dt><dd>{{ "ocorrência" if ticket.tipo == "ocorrencia" else "estado (ok/falha)" }}</dd>
   {% if ticket.chave %}<dt>Chave</dt><dd><code>{{ ticket.chave }}</code></dd>{% endif %}
   <dt>Aberto em</dt><dd>{{ ticket.aberto_em | hora }}</dd>
+  {% if ticket.recuperado_em %}<dt>Recuperou em</dt><dd>{{ ticket.recuperado_em | hora }}
+      <small>(3 verificações ok seguidas; falta fechar)</small></dd>{% endif %}
   <dt>Porque abriu</dt><dd>{{ ticket.motivo }} <small>(regra: {{ ticket.politica }})</small></dd>
 </dl>
 

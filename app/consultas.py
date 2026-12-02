@@ -6,7 +6,7 @@ from typing import Optional
 def listar_servicos(conn):
     """Serviços com o último estado conhecido (só eventos de estado contam para isso)."""
     return conn.execute("""
-        SELECT s.id, s.nome, s.criticidade, s.criado_por,
+        SELECT s.id, s.nome, s.criticidade, s.politica, s.criado_por,
                ultimo.estado AS ultimo_estado, ultimo.recebido_em AS ultimo_evento
         FROM servicos s
         LEFT JOIN LATERAL (
@@ -29,16 +29,26 @@ def listar_eventos(conn, servico: Optional[str] = None, limite: int = 50):
 
 COLUNAS_TICKET = """t.id, s.nome AS servico, t.titulo, t.tipo, t.severidade, t.chave, t.estado,
                     t.politica, t.motivo, t.aberto_em, t.fechado_em,
-                    t.classificacao, t.nota_fecho, t.fechado_por"""
+                    t.classificacao, t.nota_fecho, t.fechado_por, t.recuperado_em, t.reaberturas"""
+
+# Filtros de estado dos tickets: "ativo" = ainda não fechado (aberto ou recuperado).
+FILTROS_TICKETS = {
+    "ativo": "t.estado <> 'fechado'",
+    "aberto": "t.estado = 'aberto'",
+    "recuperado": "t.estado = 'recuperado'",
+    "fechado": "t.estado = 'fechado'",
+    None: "true",
+}
 
 
 def listar_tickets(conn, estado: Optional[str] = None):
+    condicao = FILTROS_TICKETS[estado]     # texto fixo do dicionário acima (nunca vem do utilizador)
     return conn.execute(f"""
         SELECT {COLUNAS_TICKET},
                (SELECT count(*) FROM eventos e WHERE e.ticket_id = t.id) AS n_eventos
         FROM tickets t JOIN servicos s ON s.id = t.servico_id
-        WHERE %(estado)s::text IS NULL OR t.estado = %(estado)s
-        ORDER BY t.aberto_em DESC""", {"estado": estado}).fetchall()
+        WHERE {condicao}
+        ORDER BY t.aberto_em DESC""").fetchall()
 
 
 def obter_ticket(conn, ticket_id: int):
