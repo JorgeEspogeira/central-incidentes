@@ -1,0 +1,27 @@
+{% macro estado_evento(e) -%}
+  {% if e.tipo == 'ocorrencia' %}<span class="etiqueta">ocorrência</span>
+  {% elif e.estado == 'falha' %}<span class="etiqueta falha">falha</span>
+  {% else %}<span class="etiqueta ok">ok</span>{% endif %}
+{%- endmacro %}
+
+{% macro severidade(valor) -%}
+  <span class="sev sev-{{ valor }}">{{ NOMES[valor] }}</span>
+{%- endmacro %}
+
+{% macro tabela_tickets(tickets) -%}
+<table>
+  <tr><th>N.º</th><th>Título</th><th>Severidade</th><th>Aberto em</th><th>Eventos</th><th>Estado</th></tr>
+  {% for t in tickets %}
+  <tr>
+    <td><a href="/tickets/{{ t.id }}">#{{ t.id }}</a></td>
+    <td><a href="/tickets/{{ t.id }}">{{ t.titulo }}</a></td>
+    <td>{{ severidade(t.severidade) }}</td>
+    <td>{{ t.aberto_em | hora("%d/%m %H:%M") }}</td>
+    <td>{{ t.n_eventos }}</td>
+    <td>{% if t.estado == 'fechado' %}fechado · {{ CLASSIFICACOES[t.classificacao] }}{% else %}aberto{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">Nenhum ticket.</td></tr>
+  {% endfor %}
+</table>
+{%- endmacro %}

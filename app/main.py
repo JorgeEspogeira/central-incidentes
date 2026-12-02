@@ -1,14 +1,17 @@
-"""Central de Incidentes — rotas da API e página inicial.
+"""Central de Incidentes — arranque da aplicação e API.
 
-O que a aplicação faz até agora:
-  * guarda serviços e eventos recebidos de várias fontes (fase 2);
-  * cada fonte tem um adaptador (pasta adaptadores/) que traduz o formato dela para o
-    formato interno (modelo.py); a entrada é sempre feita por ingestao.py;
-  * cada evento passa pelo motor de decisão (motor.py), que abre um ticket quando deve,
-    sem nunca criar tickets duplicados (fase 3);
-  * dois tipos de evento: "estado" (ok/falha) e "ocorrência" (ex.: alertas do Wazuh/Suricata).
+Organização do código:
+  * main.py         -> arranque, chave da API e rotas da API (/api/...)
+  * paginas.py      -> páginas web para os técnicos (login, painel, tickets, fecho)
+  * autenticacao.py -> utilizadores, passwords, sessão e proteção CSRF
+  * consultas.py    -> consultas à base de dados partilhadas pela API e pelas páginas
+  * ingestao.py     -> entrada de todos os eventos (grava e chama o motor)
+  * motor.py        -> decide se um evento abre ticket, é anexado ou só fica registado
+  * adaptadores/    -> um adaptador por fonte de alertas (API genérica, Wazuh, ...)
 
-As rotas que escrevem dados (POST) pedem uma chave no cabeçalho "X-API-Key".
+Quem usa a API:
+  * sistemas de monitorização: enviam eventos com a chave no cabeçalho "X-API-Key";
+  * leitura (GET /api/...): com a chave ou com a sessão de um técnico.
 A documentação interativa da API fica em /docs (botão "Authorize" para pôr a chave).
 """
 
@@ -17,25 +20,28 @@ import os
 import re
 import secrets
 from contextlib import asynccontextmanager
-from html import escape
 from typing import Literal, Optional
 
 import psycopg
-from fastapi import Body, Depends, FastAPI, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.sessions import SessionMiddleware
 
+import consultas
+import paginas
 from adaptadores import generico, wazuh
+from autenticacao import LoginNecessario
 from bd import criar_tabelas, ligar_bd
 from ingestao import ServicoDesconhecido, registar_evento
 
 
 @asynccontextmanager
 async def arranque(app):
-    # Corre uma vez quando a aplicação arranca: garante que as tabelas existem.
+    # Corre uma vez quando a aplicação arranca: cria/atualiza as tabelas e os utilizadores de demonstração.
     criar_tabelas()
     yield
 
@@ -43,8 +49,19 @@ async def arranque(app):
 # docs_url=None: a página /docs é definida mais abaixo, com o Swagger UI servido pela própria app.
 app = FastAPI(title="Central de Incidentes", lifespan=arranque, docs_url=None, redoc_url=None)
 
-# Ficheiros estáticos (o Swagger UI está em static/swagger, para /docs funcionar sem internet).
+# Sessão dos técnicos: cookie assinado com a SECRET_KEY, só acessível por HTTP (não por JavaScript),
+# não enviado por outros sites (same_site=lax) e válido durante um turno (8 horas).
+app.add_middleware(SessionMiddleware, secret_key=os.environ["SECRET_KEY"], session_cookie="sessao_central",
+                   max_age=8 * 3600, same_site="lax", https_only=os.environ.get("COOKIE_SEGURO") == "1")
+
+# Ficheiros estáticos (estilo e Swagger UI, para /docs funcionar sem internet).
 app.mount("/static", StaticFiles(directory="static"), name="static")
+app.include_router(paginas.router)
+
+
+@app.exception_handler(LoginNecessario)
+def ir_para_login(request: Request, exc: LoginNecessario):
+    return RedirectResponse("/login", status_code=303)
 
 
 @app.get("/docs", include_in_schema=False)
@@ -63,11 +80,15 @@ def documentacao():
 cabecalho_chave = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def exigir_chave(chave: Optional[str] = Depends(cabecalho_chave)):
-    """Recusa o pedido se a chave não for a configurada em API_KEY."""
+def chave_valida(chave: Optional[str]) -> bool:
     esperada = os.environ.get("API_KEY", "")
     # compare_digest compara em tempo constante (não dá pistas a quem tenta adivinhar).
-    if not esperada or not chave or not secrets.compare_digest(chave, esperada):
+    return bool(esperada and chave and secrets.compare_digest(chave, esperada))
+
+
+def exigir_chave(chave: Optional[str] = Depends(cabecalho_chave)):
+    """Escrita pela API: só com a chave configurada em API_KEY."""
+    if not chave_valida(chave):
         raise HTTPException(status_code=401, detail="Chave da API em falta ou errada.")
 
 
@@ -76,6 +97,12 @@ def exigir_chave_webhook(cabecalho: Optional[str] = Depends(cabecalho_chave),
     """Para integrações que não deixam pôr cabeçalhos (ex.: a integração "shuffle" do Wazuh),
     a chave também é aceite no URL: ...?chave=<API_KEY>. O cabeçalho continua a ser o preferido."""
     exigir_chave(cabecalho or chave)
+
+
+def exigir_leitura(request: Request, chave: Optional[str] = Depends(cabecalho_chave)):
+    """Leitura pela API: com a chave ou com a sessão de um técnico (os dados não são públicos)."""
+    if not (chave_valida(chave) or request.session.get("utilizador")):
+        raise HTTPException(status_code=401, detail="Precisa da chave da API ou de sessão iniciada.")
 
 
 class EsconderChaveNosLogs(logging.Filter):
@@ -121,19 +148,11 @@ def criar_servico(dados: NovoServico):
     return linha
 
 
-@app.get("/api/servicos")
+@app.get("/api/servicos", dependencies=[Depends(exigir_leitura)])
 def listar_servicos():
     """Lista os serviços com o último estado conhecido de cada um."""
     with ligar_bd() as conn:
-        return conn.execute("""
-            SELECT s.id, s.nome, s.criticidade, s.criado_por,
-                   ultimo.estado AS ultimo_estado, ultimo.recebido_em AS ultimo_evento
-            FROM servicos s
-            LEFT JOIN LATERAL (
-                SELECT estado, recebido_em FROM eventos e
-                WHERE e.servico_id = s.id AND e.tipo = 'estado' ORDER BY recebido_em DESC LIMIT 1
-            ) ultimo ON true
-            ORDER BY s.nome""").fetchall()
+        return consultas.listar_servicos(conn)
 
 
 # ----------------------------------------------------------------------------- API: eventos
@@ -169,123 +188,38 @@ def receber_alerta_wazuh(corpo: dict = Body(examples=[{
         return registar_evento(conn, evento, criar_servico=True)
 
 
-@app.get("/api/eventos")
+@app.get("/api/eventos", dependencies=[Depends(exigir_leitura)])
 def listar_eventos(servico: Optional[str] = None, limite: int = 50):
-    limite = max(1, min(limite, 500))   # nunca devolver demasiadas linhas de uma vez
     with ligar_bd() as conn:
-        return conn.execute("""
-            SELECT e.id, s.nome AS servico, e.tipo, e.estado, e.severidade, e.chave, e.detalhe,
-                   e.origem, e.ticket_id, e.recebido_em
-            FROM eventos e JOIN servicos s ON s.id = e.servico_id
-            WHERE %(servico)s::text IS NULL OR s.nome = %(servico)s
-            ORDER BY e.recebido_em DESC, e.id DESC
-            LIMIT %(limite)s""", {"servico": servico, "limite": limite}).fetchall()
+        return consultas.listar_eventos(conn, servico, limite)
 
 
 # ----------------------------------------------------------------------------- API: tickets
 
-@app.get("/api/tickets")
+@app.get("/api/tickets", dependencies=[Depends(exigir_leitura)])
 def listar_tickets(estado: Optional[Literal["aberto", "fechado"]] = None):
     with ligar_bd() as conn:
-        return conn.execute("""
-            SELECT t.id, s.nome AS servico, t.titulo, t.tipo, t.severidade, t.chave, t.estado,
-                   t.politica, t.motivo, t.aberto_em, t.fechado_em,
-                   (SELECT count(*) FROM eventos e WHERE e.ticket_id = t.id) AS n_eventos
-            FROM tickets t JOIN servicos s ON s.id = t.servico_id
-            WHERE %(estado)s::text IS NULL OR t.estado = %(estado)s
-            ORDER BY t.aberto_em DESC""", {"estado": estado}).fetchall()
+        return consultas.listar_tickets(conn, estado)
 
 
-@app.get("/api/tickets/{ticket_id}")
+@app.get("/api/tickets/{ticket_id}", dependencies=[Depends(exigir_leitura)])
 def ver_ticket(ticket_id: int):
     """Um ticket com todos os eventos que lhe foram anexados."""
     with ligar_bd() as conn:
-        ticket = conn.execute("""
-            SELECT t.id, s.nome AS servico, t.titulo, t.tipo, t.severidade, t.chave, t.estado,
-                   t.politica, t.motivo, t.aberto_em, t.fechado_em
-            FROM tickets t JOIN servicos s ON s.id = t.servico_id WHERE t.id = %s""", (ticket_id,)).fetchone()
-        if ticket is None:
-            raise HTTPException(status_code=404, detail="Ticket não encontrado.")
-        ticket["eventos"] = conn.execute(
-            """SELECT id, tipo, estado, severidade, detalhe, origem, recebido_em
-               FROM eventos WHERE ticket_id = %s ORDER BY recebido_em, id""",
-            (ticket_id,),
-        ).fetchall()
+        ticket = consultas.obter_ticket(conn, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket não encontrado.")
     return ticket
 
 
-# ----------------------------------------------------------------------------- páginas
-
-def bd_disponivel():
-    """Devolve a versão do PostgreSQL, ou None se não for possível ligar."""
-    try:
-        with ligar_bd() as conn:
-            versao = conn.execute("SELECT version() AS v").fetchone()["v"]
-            return " ".join(versao.split()[:2])   # ex.: "PostgreSQL 16.4"
-    except psycopg.Error:
-        return None
-
-
-@app.get("/", response_class=HTMLResponse)
-def pagina_inicial():
-    versao = bd_disponivel()
-    if not versao:
-        return "<h1>Central de Incidentes</h1><p style='color:red'>Sem ligação à base de dados.</p>"
-
-    tickets = listar_tickets(estado="aberto")
-    servicos = listar_servicos()
-    eventos = listar_eventos(limite=15)
-
-    # escape() evita que um nome ou detalhe com HTML seja interpretado pelo browser (XSS).
-    linhas_servicos = "".join(
-        f"<tr><td>{escape(s['nome'])}</td><td>{s['criticidade']}</td><td>{escape(s['criado_por'])}</td>"
-        f"<td>{cor_estado(s['ultimo_estado'])}</td></tr>" for s in servicos
-    ) or "<tr><td colspan='4'>Ainda não há serviços.</td></tr>"
-    linhas_tickets = "".join(
-        f"<tr><td>#{t['id']}</td><td>{escape(t['titulo'])}</td><td>{t['severidade']}</td>"
-        f"<td>{t['aberto_em']:%d/%m %H:%M:%S}</td><td>{t['n_eventos']}</td><td>{escape(t['motivo'])}</td></tr>"
-        for t in tickets
-    ) or "<tr><td colspan='6'>Nenhum ticket aberto.</td></tr>"
-    linhas_eventos = "".join(
-        f"<tr><td>{e['recebido_em']:%d/%m %H:%M:%S}</td><td>{escape(e['servico'])}</td><td>{e['origem']}</td>"
-        f"<td>{cor_estado(e['estado']) if e['tipo'] == 'estado' else 'ocorrência'}</td><td>{e['severidade']}</td>"
-        f"<td>{escape(e['detalhe'] or '')}</td></tr>" for e in eventos
-    ) or "<tr><td colspan='6'>Ainda não há eventos.</td></tr>"
-
-    return f"""<!doctype html>
-<html lang="pt">
-<head><meta charset="utf-8"><title>Central de Incidentes</title>
-<style>
-  body {{ font-family: sans-serif; max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }}
-  table {{ border-collapse: collapse; width: 100%; margin-bottom: 2rem; }}
-  th, td {{ border-bottom: 1px solid #ddd; padding: .4rem; text-align: left; }}
-</style></head>
-<body>
-  <h1>Central de Incidentes</h1>
-  <p style="color:green">Base de dados ligada ({versao}).</p>
-  <h2>Tickets abertos</h2>
-  <table><tr><th>N.º</th><th>Título</th><th>Severidade</th><th>Aberto em (UTC)</th><th>Eventos</th><th>Motivo</th></tr>{linhas_tickets}</table>
-  <h2>Serviços</h2>
-  <table><tr><th>Serviço</th><th>Criticidade</th><th>Criado por</th><th>Último estado</th></tr>{linhas_servicos}</table>
-  <h2>Últimos eventos</h2>
-  <table><tr><th>Quando (UTC)</th><th>Serviço</th><th>Fonte</th><th>Tipo / estado</th><th>Severidade</th><th>Detalhe</th></tr>{linhas_eventos}</table>
-  <p><small>Fase 3: motor de decisão (política A) e eventos de várias fontes (API genérica e Wazuh). Documentação da API em <a href="/docs">/docs</a>.</small></p>
-</body>
-</html>"""
-
-
-def cor_estado(estado):
-    if estado == "ok":
-        return "<span style='color:green'>ok</span>"
-    if estado == "falha":
-        return "<span style='color:red'>falha</span>"
-    return "—"
-
+# ----------------------------------------------------------------------------- saúde
 
 @app.get("/saude")
 def saude():
-    """Rota de verificação: 200 se tudo está bem, 503 se a base de dados não responde."""
-    versao = bd_disponivel()
-    if versao is None:
+    """Rota de verificação (pública): 200 se tudo está bem, 503 se a base de dados não responde."""
+    try:
+        with ligar_bd() as conn:
+            versao = conn.execute("SELECT version() AS v").fetchone()["v"]
+    except psycopg.Error:
         return JSONResponse(status_code=503, content={"app": "ok", "base_de_dados": "erro"})
-    return {"app": "ok", "base_de_dados": "ok", "postgres": versao}
+    return {"app": "ok", "base_de_dados": "ok", "postgres": " ".join(versao.split()[:2])}

@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY *.py pytest.ini ./
 COPY adaptadores ./adaptadores
 COPY static ./static
+COPY templates ./templates
 COPY tests ./tests
 COPY exemplos ./exemplos
 

@@ -32,7 +32,7 @@ Até 17/12 (caminho principal):
 - [x] Fase 2 — Serviços e alertas: tabelas e API que recebe eventos "ok/falha"
 - [x] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
 - [x] Fase 3b — Modelo de eventos para várias fontes: estado e ocorrência, adaptadores, Wazuh (com Suricata)
-- [ ] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
+- [x] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [ ] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
 - [ ] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
 - [ ] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
@@ -54,7 +54,8 @@ Requisitos: Docker Desktop (ou Docker Engine com o plugin Compose).
 docker compose up -d --build
 ```
 
-- Aplicação: http://localhost:8080
+- Aplicação: http://localhost:8080 — utilizadores de demonstração **ines** e **sara**, password **Turno-2026**
+  (mudar em `DEMO_PASSWORD` no `.env` antes do primeiro arranque)
 - Verificação de saúde: http://localhost:8080/saude
 
 - Documentação da API: http://localhost:8080/docs
@@ -85,6 +86,28 @@ Não há tickets duplicados, por duas razões:
   (testado com 20 alertas em paralelo: 1 ticket, 20 eventos anexados).
 
 Políticas disponíveis por agora: **A** (abre à primeira falha).
+
+## Páginas web e fecho dos tickets
+
+Os técnicos entram em http://localhost:8080 e veem o painel (tickets abertos, serviços, últimos eventos),
+a lista de tickets (abertos / fechados / todos) e o detalhe de cada ticket com os eventos anexados.
+
+Para **fechar** um ticket é obrigatório indicar:
+
+- se era um **problema real** ou um **falso alerta**;
+- um **resumo** do que foi feito.
+
+Fica registado quem fechou e quando. A classificação é a base da recomendação por serviço (fase 7):
+é assim que a app aprende que alertas de cada serviço costumam ser falsos.
+
+Segurança das páginas:
+
+- passwords guardadas com PBKDF2-SHA256 (310 000 iterações, salt por utilizador), nunca em texto;
+- mensagem de erro de login igual para utilizador inexistente e password errada;
+- sessão num cookie assinado com a `SECRET_KEY` (HttpOnly, SameSite=Lax, 8 horas);
+- todos os formulários com token CSRF;
+- todo o texto vindo de fora (nomes, detalhes dos alertas) é escapado pelo Jinja2 (sem XSS);
+- dois técnicos a fechar o mesmo ticket ao mesmo tempo: só o primeiro fecho conta.
 
 ## Fontes de alertas
 
@@ -141,7 +164,8 @@ alerta deste formato, entregou-o à Central de Incidentes sem alterações. O Wa
 
 ## Experimentar a API
 
-As rotas que escrevem dados pedem o cabeçalho `X-API-Key` (por omissão `chave-lab-2026`, ver `.env.example`).
+A API pede o cabeçalho `X-API-Key` (por omissão `chave-lab-2026`, ver `.env.example`):
+para enviar eventos, sempre; para ler (GET), a chave ou uma sessão iniciada nas páginas web.
 
 Pelo browser: abrir http://localhost:8080/docs, clicar em **Authorize**, pôr a chave e usar **Try it out**.
 
@@ -157,7 +181,7 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/servicos -Headers $h -C
 Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h -ContentType "application/json" -Body '{"servico":"site-loja","estado":"falha","detalhe":"HTTP 503"}' | ConvertTo-Json
 
 # Ver os tickets abertos
-Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" | ConvertTo-Json
+Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" -Headers $h | ConvertTo-Json
 
 # Enviar o alerta de exemplo do Wazuh/Suricata (na pasta do projeto).
 # A 1.ª vez fica "registado"; repetir o mesmo ficheiro dá "repetido" (é o mesmo alerta).
@@ -166,6 +190,7 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 
 | Rota | Método | O que faz |
 |------|--------|-----------|
+| `/login`, `/`, `/tickets`, `/tickets/{id}` | — | Páginas web (login, painel, lista e detalhe de tickets, fecho) |
 | `/api/servicos` | POST | Regista um serviço (`nome`, `criticidade`: critico / normal / baixo) |
 | `/api/servicos` | GET | Lista os serviços com o último estado |
 | `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
@@ -180,7 +205,12 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 ```
 docker-compose.yml   serviços: db (PostgreSQL 16) e app (FastAPI)
 app/Dockerfile       imagem da aplicação
-app/main.py          rotas da API e páginas
+app/main.py          arranque, chave da API e rotas da API
+app/paginas.py       páginas web (login, painel, tickets, fecho)
+app/autenticacao.py  utilizadores, passwords, sessão e CSRF
+app/consultas.py     consultas partilhadas pela API e pelas páginas
+app/templates/       modelos HTML (Jinja2)
+app/static/          estilo e Swagger UI
 app/bd.py            ligação à base de dados, criação e atualização das tabelas
 app/modelo.py        formato interno único dos eventos
 app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)

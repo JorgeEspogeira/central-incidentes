@@ -102,9 +102,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS tickets_um_ativo_por_chave
 
 -- Cada evento pode ficar ligado ao ticket a que pertence (histórico do ticket).
 ALTER TABLE eventos ADD COLUMN IF NOT EXISTS ticket_id integer REFERENCES tickets(id) ON DELETE SET NULL;
+
+-- Fecho do ticket (fase 4): quem fechou, o que foi feito e se era um problema real ou um falso alerta.
+-- A classificação é a base do que torna a app diferente: aprender com o fecho dos tickets.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS classificacao text CHECK (classificacao IN ('real', 'falso_alerta'));
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS nota_fecho text;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS fechado_por text;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tickets_fecho_completo') THEN
+        -- Um ticket fechado tem sempre classificação, resumo, data e autor.
+        ALTER TABLE tickets ADD CONSTRAINT tickets_fecho_completo CHECK (
+            estado <> 'fechado' OR (classificacao IS NOT NULL AND nota_fecho IS NOT NULL
+                                    AND fechado_em IS NOT NULL AND fechado_por IS NOT NULL));
+    END IF;
+END $$;
+
+-- Utilizadores das páginas web (técnicos de turno).
+CREATE TABLE IF NOT EXISTS utilizadores (
+    username   text PRIMARY KEY,
+    nome       text NOT NULL,
+    pw_salt    text NOT NULL,
+    pw_hash    text NOT NULL,
+    criado_em  timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
 def criar_tabelas():
+    from autenticacao import criar_utilizadores_demo   # aqui dentro para evitar import circular
     with ligar_bd() as conn:
         conn.execute(TABELAS)
+        criar_utilizadores_demo(conn)

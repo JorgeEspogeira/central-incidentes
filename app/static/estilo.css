@@ -1,0 +1,60 @@
+/* Estilo simples e legível. Cores com contraste suficiente (WCAG AA). */
+:root { --texto: #1f2328; --suave: #59636e; --linha: #d8dee4; --fundo: #f6f8fa; --azul: #0b57d0;
+        --vermelho: #b42318; --verde: #1a7f37; --laranja: #9a6700; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto);
+       background: #fff; line-height: 1.45; }
+a { color: var(--azul); }
+main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { font-size: 1.6rem; margin: .2rem 0 1rem; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+
+.topo { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; padding: .7rem 1rem;
+        background: var(--texto); color: #fff; }
+.topo a { color: #fff; text-decoration: none; }
+.topo .marca { font-weight: 700; }
+.topo nav { display: flex; gap: 1rem; flex: 1; flex-wrap: wrap; }
+.topo .sair { display: flex; gap: .6rem; align-items: center; margin: 0; }
+@media (max-width: 700px) {
+  .topo nav { order: 3; flex-basis: 100%; }      /* menu numa linha própria no telemóvel */
+  .topo .sair { margin-left: auto; }
+}
+.topo .sair button { background: transparent; color: #fff; border: 1px solid #fff6; padding: .25rem .7rem; }
+
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--linha); vertical-align: top; }
+th { background: var(--fundo); font-weight: 600; }
+/* Em ecrãs estreitos as tabelas fazem scroll horizontal dentro delas, não a página toda. */
+@media (max-width: 700px) { table { display: block; overflow-x: auto; white-space: nowrap; } }
+
+.etiqueta { display: inline-block; padding: 0 .45rem; border-radius: 1rem; font-size: .85rem; background: var(--fundo);
+            border: 1px solid var(--linha); }
+.etiqueta.falha { color: var(--vermelho); border-color: currentColor; }
+.etiqueta.ok { color: var(--verde); border-color: currentColor; }
+.sev { font-weight: 600; }
+.sev-critica, .sev-alta { color: var(--vermelho); }
+.sev-media { color: var(--laranja); }
+.sev-baixa { color: var(--suave); }
+
+.ficha { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0; }
+.ficha dt { color: var(--suave); }
+.ficha dd { margin: 0; }
+.fecho { margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--linha); border-radius: .5rem; background: var(--fundo); }
+.fecho h2 { margin-top: 0; }
+.resumo { white-space: pre-wrap; }
+fieldset { border: 0; padding: 0; margin: 0 0 .8rem; display: flex; gap: 1.5rem; flex-wrap: wrap; }
+legend { font-weight: 600; margin-bottom: .4rem; }
+
+label { display: block; margin: .6rem 0 .25rem; }
+fieldset label { display: inline-flex; gap: .4rem; margin: 0; }
+input:not([type=radio]), textarea { width: 100%; max-width: 32rem; padding: .5rem; font: inherit;
+        border: 1px solid #8c959f; border-radius: .35rem; }
+button { margin-top: .8rem; padding: .5rem 1.1rem; font: inherit; border: 0; border-radius: .35rem;
+         background: var(--azul); color: #fff; cursor: pointer; }
+.erro { color: var(--vermelho); font-weight: 600; }
+.aviso { padding: .6rem .8rem; border-radius: .35rem; background: #dafbe1; color: #0f5323; }
+.nota { color: var(--suave); font-size: .9rem; }
+.filtros a { margin-right: 1rem; }
+.filtros a.ativo { font-weight: 700; text-decoration: none; color: var(--texto); }
+.caixa-login { max-width: 22rem; margin: 4rem auto; }
+.caixa-login button { width: 100%; }

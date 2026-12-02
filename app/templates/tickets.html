@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "macros.html" import tabela_tickets %}
+{% block titulo %}Tickets — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>{% if filtro == 'aberto' %}Tickets abertos{% elif filtro == 'fechado' %}Tickets fechados{% else %}Todos os tickets{% endif %}</h1>
+<p class="filtros">
+  <a href="/tickets?estado=aberto" {% if filtro == 'aberto' %}class="ativo"{% endif %}>Abertos</a>
+  <a href="/tickets?estado=fechado" {% if filtro == 'fechado' %}class="ativo"{% endif %}>Fechados</a>
+  <a href="/tickets" {% if not filtro %}class="ativo"{% endif %}>Todos</a>
+</p>
+{{ tabela_tickets(tickets) }}
+{% endblock %}

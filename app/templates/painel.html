@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "macros.html" import tabela_tickets, estado_evento, severidade %}
+{% block conteudo %}
+<h1>Painel</h1>
+
+<h2>Tickets abertos ({{ tickets | length }})</h2>
+{{ tabela_tickets(tickets) }}
+
+<h2>Serviços</h2>
+<table>
+  <tr><th>Serviço</th><th>Criticidade</th><th>Criado por</th><th>Último estado</th></tr>
+  {% for s in servicos %}
+  <tr><td>{{ s.nome }}</td><td>{{ NOMES[s.criticidade] }}</td><td>{{ s.criado_por }}</td>
+      <td>{% if s.ultimo_estado %}{{ estado_evento({'tipo': 'estado', 'estado': s.ultimo_estado}) }}{% else %}—{% endif %}</td></tr>
+  {% else %}
+  <tr><td colspan="4">Ainda não há serviços.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Últimos eventos</h2>
+<table>
+  <tr><th>Quando</th><th>Serviço</th><th>Fonte</th><th>Tipo / estado</th><th>Severidade</th><th>Detalhe</th><th>Ticket</th></tr>
+  {% for e in eventos %}
+  <tr><td>{{ e.recebido_em | hora("%d/%m %H:%M:%S") }}</td><td>{{ e.servico }}</td><td>{{ e.origem }}</td>
+      <td>{{ estado_evento(e) }}</td><td>{{ severidade(e.severidade) }}</td><td>{{ e.detalhe or "" }}</td>
+      <td>{% if e.ticket_id %}<a href="/tickets/{{ e.ticket_id }}">#{{ e.ticket_id }}</a>{% endif %}</td></tr>
+  {% else %}
+  <tr><td colspan="7">Ainda não há eventos.</td></tr>
+  {% endfor %}
+</table>
+<p class="nota">Horas de Portugal continental. Documentação da API em <a href="/docs">/docs</a>.</p>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "macros.html" import estado_evento, severidade %}
+{% block titulo %}Ticket #{{ ticket.id }} — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>#{{ ticket.id }} · {{ ticket.titulo }}</h1>
+
+<dl class="ficha">
+  <dt>Estado</dt><dd>{{ ticket.estado }}</dd>
+  <dt>Serviço</dt><dd>{{ ticket.servico }}</dd>
+  <dt>Severidade</dt><dd>{{ severidade(ticket.severidade) }}</dd>
+  <dt>Tipo</dt><dd>{{ "ocorrência" if ticket.tipo == "ocorrencia" else "estado (ok/falha)" }}</dd>
+  {% if ticket.chave %}<dt>Chave</dt><dd><code>{{ ticket.chave }}</code></dd>{% endif %}
+  <dt>Aberto em</dt><dd>{{ ticket.aberto_em | hora }}</dd>
+  <dt>Porque abriu</dt><dd>{{ ticket.motivo }} <small>(regra: {{ ticket.politica }})</small></dd>
+</dl>
+
+{% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
+
+{% if ticket.estado == 'fechado' %}
+<section class="fecho">
+  <h2>Fecho</h2>
+  <p><strong>{{ CLASSIFICACOES[ticket.classificacao] }}</strong> — fechado por {{ ticket.fechado_por }}
+     em {{ ticket.fechado_em | hora }}</p>
+  <p class="resumo">{{ ticket.nota_fecho }}</p>
+</section>
+{% else %}
+<section class="fecho">
+  <h2>Fechar ticket</h2>
+  <form method="post" action="/tickets/{{ ticket.id }}/fechar">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <fieldset>
+      <legend>Este alerta era…</legend>
+      <label><input type="radio" name="classificacao" value="real" required
+             {% if form.classificacao == 'real' %}checked{% endif %}> um problema real</label>
+      <label><input type="radio" name="classificacao" value="falso_alerta"
+             {% if form.classificacao == 'falso_alerta' %}checked{% endif %}> um falso alerta</label>
+    </fieldset>
+    <label for="nota">O que foi feito (resumo)</label>
+    <textarea id="nota" name="nota" rows="4" minlength="5" maxlength="2000" required>{{ form.nota or "" }}</textarea>
+    <button type="submit">Fechar ticket</button>
+  </form>
+  <p class="nota">A classificação é usada para a app aprender, por serviço, que alertas costumam ser falsos.</p>
+</section>
+{% endif %}
+
+<h2>Eventos deste ticket ({{ ticket.eventos | length }})</h2>
+<table>
+  <tr><th>Quando</th><th>Fonte</th><th>Tipo / estado</th><th>Severidade</th><th>Detalhe</th></tr>
+  {% for e in ticket.eventos %}
+  <tr><td>{{ e.recebido_em | hora }}</td><td>{{ e.origem }}</td><td>{{ estado_evento(e) }}</td>
+      <td>{{ severidade(e.severidade) }}</td><td>{{ e.detalhe or "" }}</td></tr>
+  {% endfor %}
+</table>
+<p><a href="/tickets">← Voltar aos tickets</a></p>
+{% endblock %}

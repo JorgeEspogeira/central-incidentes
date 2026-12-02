@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}Central de Incidentes{% endblock %}</title>
+  <link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+{% if utilizador %}
+<header class="topo">
+  <a class="marca" href="/">Central de Incidentes</a>
+  <nav>
+    <a href="/">Painel</a>
+    <a href="/tickets?estado=aberto">Tickets abertos</a>
+    <a href="/tickets">Todos os tickets</a>
+  </nav>
+  <form method="post" action="/logout" class="sair">
+    <span>{{ utilizador.nome }}</span>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button type="submit">Sair</button>
+  </form>
+</header>
+{% endif %}
+<main>
+  {% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+  {% block conteudo %}{% endblock %}
+</main>
+</body>
+</html>

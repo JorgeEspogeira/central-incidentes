@@ -1,0 +1,120 @@
+"""Páginas web (para os técnicos de turno). Precisam de sessão iniciada."""
+
+from datetime import timezone
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+import consultas
+from autenticacao import autenticar, iniciar_sessao, token_csrf, utilizador_atual, validar_csrf
+from bd import ligar_bd
+
+router = APIRouter()
+templates = Jinja2Templates(directory="templates")   # o Jinja2 escapa o HTML automaticamente (XSS)
+FUSO = ZoneInfo("Europe/Lisbon")
+
+
+def hora(valor, formato="%d/%m/%Y %H:%M:%S"):
+    """Mostra as datas na hora de Portugal (na base de dados estão em UTC)."""
+    if valor is None:
+        return "—"
+    if valor.tzinfo is None:
+        valor = valor.replace(tzinfo=timezone.utc)
+    return valor.astimezone(FUSO).strftime(formato)
+
+
+templates.env.filters["hora"] = hora
+templates.env.globals["CLASSIFICACOES"] = consultas.CLASSIFICACOES
+# Os valores na base de dados não têm acentos (mais simples de validar); aqui ficam os nomes a mostrar.
+templates.env.globals["NOMES"] = {"baixa": "baixa", "media": "média", "alta": "alta", "critica": "crítica",
+                                  "critico": "crítico", "normal": "normal", "baixo": "baixo"}
+
+
+def mostrar(request: Request, modelo: str, contexto: dict, codigo: int = 200):
+    contexto.update(utilizador=request.session.get("utilizador"), csrf=token_csrf(request),
+                    aviso=request.session.pop("aviso", None))
+    return templates.TemplateResponse(request, modelo, contexto, status_code=codigo)
+
+
+# ----------------------------------------------------------------------------- login
+
+@router.get("/login", response_class=HTMLResponse)
+def pagina_login(request: Request):
+    if request.session.get("utilizador"):
+        return RedirectResponse("/", status_code=303)
+    return mostrar(request, "login.html", {"erro": None, "username": ""})
+
+
+@router.post("/login", response_class=HTMLResponse)
+def fazer_login(request: Request, username: str = Form(""), password: str = Form(""),
+                csrf_token: str = Form("")):
+    validar_csrf(request, csrf_token)
+    with ligar_bd() as conn:
+        utilizador = autenticar(conn, username, password)
+    if utilizador is None:
+        # Mensagem igual para utilizador inexistente e password errada.
+        return mostrar(request, "login.html", {"erro": "Utilizador ou password errados.",
+                                               "username": username[:50]}, codigo=401)
+    iniciar_sessao(request, utilizador)
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/logout")
+def sair(request: Request, csrf_token: str = Form("")):
+    validar_csrf(request, csrf_token)
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
+# ----------------------------------------------------------------------------- painel e tickets
+
+@router.get("/", response_class=HTMLResponse)
+def painel(request: Request, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        contexto = {
+            "tickets": consultas.listar_tickets(conn, estado="aberto"),
+            "servicos": consultas.listar_servicos(conn),
+            "eventos": consultas.listar_eventos(conn, limite=15),
+        }
+    return mostrar(request, "painel.html", contexto)
+
+
+@router.get("/tickets", response_class=HTMLResponse)
+def lista_tickets(request: Request, estado: Optional[str] = None, utilizador=Depends(utilizador_atual)):
+    if estado not in (None, "aberto", "fechado"):
+        estado = None
+    with ligar_bd() as conn:
+        tickets = consultas.listar_tickets(conn, estado=estado)
+    return mostrar(request, "tickets.html", {"tickets": tickets, "filtro": estado})
+
+
+@router.get("/tickets/{ticket_id}", response_class=HTMLResponse)
+def detalhe_ticket(request: Request, ticket_id: int, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        ticket = consultas.obter_ticket(conn, ticket_id)
+    if ticket is None:
+        return mostrar(request, "erro.html", {"mensagem": "Ticket não encontrado."}, codigo=404)
+    return mostrar(request, "ticket.html", {"ticket": ticket, "erro": None, "form": {}})
+
+
+@router.post("/tickets/{ticket_id}/fechar", response_class=HTMLResponse)
+def fechar(request: Request, ticket_id: int, classificacao: str = Form(""), nota: str = Form(""),
+           csrf_token: str = Form(""), utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    with ligar_bd() as conn:
+        try:
+            consultas.fechar_ticket(conn, ticket_id, classificacao, nota, utilizador["username"])
+        except consultas.FechoInvalido as erro:
+            conn.rollback()
+            ticket = consultas.obter_ticket(conn, ticket_id)
+            if ticket is None:
+                return mostrar(request, "erro.html", {"mensagem": "Ticket não encontrado."}, codigo=404)
+            # Volta a mostrar o formulário com o que a pessoa já tinha escrito.
+            return mostrar(request, "ticket.html", {"ticket": ticket, "erro": str(erro),
+                                                    "form": {"classificacao": classificacao, "nota": nota[:2000]}},
+                           codigo=400)
+    request.session["aviso"] = f"Ticket #{ticket_id} fechado."
+    return RedirectResponse(f"/tickets/{ticket_id}", status_code=303)
