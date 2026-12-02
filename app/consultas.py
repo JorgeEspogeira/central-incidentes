@@ -91,3 +91,11 @@ def fechar_ticket(conn, ticket_id: int, classificacao: str, nota: str, utilizado
     ).fetchone()
     if linha is None:
         raise FechoInvalido("Este ticket já estava fechado (ou não existe).")
+
+
+def listar_verificacoes(conn):
+    return conn.execute("""
+        SELECT v.id, s.nome AS servico, s.criticidade, s.politica, v.tipo, v.alvo, v.intervalo_s, v.timeout_s,
+               v.limite_ms, v.texto_esperado, v.dias_aviso, v.ativa, v.ultima_em, v.ultimo_estado, v.ultimo_detalhe
+        FROM verificacoes v JOIN servicos s ON s.id = v.servico_id
+        ORDER BY s.nome, v.tipo""").fetchall()

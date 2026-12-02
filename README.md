@@ -34,7 +34,7 @@ Até 17/12 (caminho principal):
 - [x] Fase 3b — Modelo de eventos para várias fontes: estado e ocorrência, adaptadores, Wazuh (com Suricata)
 - [x] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [x] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
-- [ ] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
+- [x] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
 - [ ] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
 
 Até 30/12:
@@ -59,6 +59,7 @@ docker compose up -d --build
 - Verificação de saúde: http://localhost:8080/saude
 
 - Documentação da API: http://localhost:8080/docs
+- Laboratório de testes (só neste computador): http://localhost:9000/estado
 
 Para parar: `docker compose down` (os dados ficam no volume `dados-bd`).
 
@@ -129,6 +130,52 @@ Segurança das páginas:
 - todo o texto vindo de fora (nomes, detalhes dos alertas) é escapado pelo Jinja2 (sem XSS);
 - dois técnicos a fechar o mesmo ticket ao mesmo tempo: só o primeiro fecho conta.
 
+## Sonda e laboratório de testes
+
+A **sonda** (contentor `sonda`, `app/sonda.py`) verifica os serviços **de fora**, como um utilizador os veria,
+sem instalar nada nos servidores. Cada resultado é um evento ok/falha (fonte `sonda`) que passa pelo motor
+e pela política do serviço. A chave do evento é o tipo de verificação, por isso um serviço pode ter um ticket
+de HTTP e outro de certificado ao mesmo tempo.
+
+| Tipo | O que verifica | Falha quando… |
+|------|----------------|---------------|
+| `http` | um URL http/https | não responde, responde 4xx/5xx, demora mais que `limite_ms`, ou não tem o `texto_esperado` |
+| `tcp` | `host:porta` (ex.: base de dados, SSH, SMTP) | a porta não aceita ligações |
+| `tls` | o certificado de `host:porta` | é inválido ou expira em menos de `dias_aviso` dias |
+
+O que a sonda **não** vê: CPU, memória, disco, processos. Isso precisa de um agente no servidor
+(ex.: Zabbix, Prometheus node_exporter, Wazuh), que envia os alertas para a API (fase 8).
+
+O **laboratório** (contentor `lab`, `app/lab.py`) tem serviços falsos que falham de propósito, para a
+demonstração ser controlada e não depender da internet. Na primeira vez, a sonda cria estes serviços e
+verificações (com `SONDA_LAB=1`, verificação a cada 15 s):
+
+| Serviço | Criticidade | Comportamento |
+|---------|-------------|---------------|
+| `lab-site` | crítico | responde bem até alguém o deitar abaixo → **problema real** |
+| `lab-base-dados` | crítico | porta TCP 9001, idem |
+| `lab-api-instavel` | normal | falha ~15 % das vezes e recupera sozinho → **falsos alertas** |
+| `lab-relatorios` | baixo | ~30 % das respostas demoram 2,5 s (limite 2 s) → lentidão |
+| `lab-loja` | normal | responde 200, mas 2 em cada 12 vezes com uma página de erro → só a verificação de conteúdo apanha |
+| `lab-certificado` | normal | certificado que expira em 10 dias (aviso a 14) → ticket de certificado |
+| `lab-estavel` | baixo | responde sempre bem → nunca deve abrir ticket |
+
+As falhas "aleatórias" usam uma semente fixa: cada arranque do laboratório repete a mesma sequência.
+
+Controlar o laboratório na demonstração (PowerShell 7, neste computador):
+
+```powershell
+# Deitar abaixo o site e a "base de dados" (porta 9001)
+Invoke-RestMethod "http://localhost:9000/controlo/site?estado=baixo"
+Invoke-RestMethod "http://localhost:9000/controlo/bd?estado=baixo"
+
+# Voltar a levantar (com 3 verificações ok seguidas, os tickets passam a "recuperado")
+Invoke-RestMethod "http://localhost:9000/controlo/site?estado=cima"
+Invoke-RestMethod "http://localhost:9000/controlo/bd?estado=cima"
+```
+
+As verificações e o último resultado de cada uma estão na página **Verificações**.
+
 ## Fontes de alertas
 
 Cada fonte tem um **adaptador** (`app/adaptadores/`) que traduz o formato dela para um formato interno
@@ -148,6 +195,7 @@ e o alerta original guardado em JSON.
 
 Fontes disponíveis:
 
+- **Sonda** — verificações `http`, `tcp` e `tls` (eventos de estado), configuradas em `/api/verificacoes`.
 - **API genérica** — `POST /api/eventos` (eventos de estado).
 - **Wazuh** — `POST /api/integracoes/wazuh` (ocorrências). O agente do Wazuh passa a ser um serviço
   (criado automaticamente). Nível do Wazuh → severidade: 0–6 baixa, 7–9 média, 10–12 alta, 13–15 crítica.
@@ -216,6 +264,9 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | `/api/servicos` | GET | Lista os serviços com o último estado |
 | `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
 | `/api/eventos` | GET | Últimos eventos (`?servico=...&limite=...`) |
+| `/api/verificacoes` | POST | Nova verificação da sonda (`servico`, `tipo`: http / tcp / tls, `alvo`, `intervalo_s`, `limite_ms`, `texto_esperado`, `dias_aviso`) |
+| `/api/verificacoes` | GET | Verificações e último resultado de cada uma |
+| `/api/verificacoes/{id}` | PATCH / DELETE | Ligar/desligar (`{"ativa": false}`) ou apagar uma verificação |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
 | `/api/tickets` | GET | Lista os tickets (`?estado=ativo`, `aberto`, `recuperado` ou `fechado`) |
 | `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
@@ -224,7 +275,7 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 ## Estrutura
 
 ```
-docker-compose.yml   serviços: db (PostgreSQL 16) e app (FastAPI)
+docker-compose.yml   serviços: db (PostgreSQL 16), app (FastAPI), sonda e lab
 app/Dockerfile       imagem da aplicação
 app/main.py          arranque, chave da API e rotas da API
 app/paginas.py       páginas web (login, painel, tickets, fecho)
@@ -238,6 +289,9 @@ app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)
 app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
 app/motor.py         motor de decisão: eventos de estado e ocorrências
 app/politicas.py     políticas de alerta A, B, C e H
+app/verificacoes.py  verificações da sonda: http, tcp, tls
+app/sonda.py         sonda (contentor próprio): corre as verificações e envia os resultados ao motor
+app/lab.py           laboratório de testes (contentor próprio): serviços que falham de propósito
 app/tests/           testes automáticos (pytest)
 app/exemplos/        alerta de exemplo do Wazuh com Suricata
 ```

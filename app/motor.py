@@ -14,6 +14,9 @@ Para cada evento, o motor faz duas perguntas, por esta ordem:
 
 from politicas import JANELA, POLITICAS
 
+# Nomes a mostrar no título do ticket para as chaves das verificações da sonda.
+NOMES_CHAVES = {"http": "HTTP", "tcp": "porta TCP", "tls": "certificado"}
+
 # Quantos "ok" seguidos são precisos para considerar um serviço recuperado.
 OKS_PARA_RECUPERAR = 3
 
@@ -49,6 +52,8 @@ def processar_evento(conn, servico, evento):
     if evento["tipo"] == "estado":
         abrir, regra, motivo = decidir_estado(conn, servico, evento)
         titulo = f"{servico['nome']} em falha"
+        if evento["chave"]:      # ex.: verificação da sonda -> "lab-certificado em falha (certificado)"
+            titulo += f" ({NOMES_CHAVES.get(evento['chave'], evento['chave'])})"
     else:
         abrir, regra, motivo = decidir_ocorrencia(conn, servico, evento)
         titulo = f"{servico['nome']}: {evento['detalhe'] or evento['chave']}"[:200]
@@ -71,11 +76,11 @@ def processar_evento(conn, servico, evento):
             (ticket["id"], servico["id"], evento["chave"], JANELA_MINUTOS),
         )
     else:
-        # Anexa as verificações que a política analisou (ex.: as 2 falhas da política C),
-        # para o histórico do ticket mostrar porque abriu. As que já pertencem a outro ticket ficam onde estão.
+        # Anexa as falhas que a política analisou (ex.: as 2 falhas da política C), para o histórico
+        # do ticket mostrar porque abriu. As que já pertencem a outro ticket ficam onde estão.
         conn.execute(
             """UPDATE eventos SET ticket_id = %s
-               WHERE ticket_id IS NULL AND id IN (
+               WHERE ticket_id IS NULL AND estado = 'falha' AND id IN (
                    SELECT id FROM eventos WHERE servico_id = %s AND tipo = 'estado' AND chave = %s
                    ORDER BY recebido_em DESC, id DESC LIMIT %s)""",
             (ticket["id"], servico["id"], evento["chave"], JANELA),

@@ -37,6 +37,7 @@ from adaptadores import generico, wazuh
 from autenticacao import LoginNecessario
 from bd import criar_tabelas, ligar_bd
 from ingestao import ServicoDesconhecido, registar_evento
+from verificacoes import ConfiguracaoInvalida, validar
 
 
 @asynccontextmanager
@@ -214,6 +215,70 @@ def receber_alerta_wazuh(corpo: dict = Body(examples=[{
 def listar_eventos(servico: Optional[str] = None, limite: int = 50):
     with ligar_bd() as conn:
         return consultas.listar_eventos(conn, servico, limite)
+
+
+# ----------------------------------------------------------------------------- API: verificações da sonda
+
+class NovaVerificacao(BaseModel):
+    servico: str = Field(min_length=1, max_length=100, examples=["site-loja"])
+    tipo: Literal["http", "tcp", "tls"]
+    alvo: str = Field(min_length=3, max_length=500, examples=["https://exemplo.pt/"])
+    intervalo_s: int = Field(default=30, ge=10, le=3600)
+    timeout_s: int = Field(default=5, ge=1, le=30)
+    limite_ms: Optional[int] = Field(default=None, ge=50, le=60000, description="http: acima disto é 'lento'")
+    texto_esperado: Optional[str] = Field(default=None, max_length=200, description="http: texto que a página tem de ter")
+    dias_aviso: int = Field(default=14, ge=1, le=365, description="tls: avisar quando faltarem menos dias")
+
+
+@app.post("/api/verificacoes", status_code=201, dependencies=[Depends(exigir_chave)])
+def criar_verificacao(dados: NovaVerificacao):
+    """Pede à sonda para verificar um serviço (já registado) de X em X segundos."""
+    try:
+        validar(dados.tipo, dados.alvo)
+    except ConfiguracaoInvalida as erro:
+        raise HTTPException(status_code=422, detail=str(erro))
+    with ligar_bd() as conn:
+        servico = conn.execute("SELECT id FROM servicos WHERE nome = %s", (dados.servico.strip(),)).fetchone()
+        if servico is None:
+            raise HTTPException(status_code=404, detail=f"O serviço '{dados.servico}' não existe. Crie-o primeiro.")
+        try:
+            return conn.execute(
+                """INSERT INTO verificacoes (servico_id, tipo, alvo, intervalo_s, timeout_s, limite_ms,
+                                             texto_esperado, dias_aviso)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, tipo, alvo, intervalo_s""",
+                (servico["id"], dados.tipo, dados.alvo.strip(), dados.intervalo_s, dados.timeout_s,
+                 dados.limite_ms, dados.texto_esperado, dados.dias_aviso),
+            ).fetchone()
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(status_code=409, detail=f"O serviço já tem uma verificação {dados.tipo}.")
+
+
+@app.get("/api/verificacoes", dependencies=[Depends(exigir_leitura)])
+def listar_verificacoes():
+    with ligar_bd() as conn:
+        return consultas.listar_verificacoes(conn)
+
+
+class AlterarVerificacao(BaseModel):
+    ativa: bool
+
+
+@app.patch("/api/verificacoes/{verificacao_id}", dependencies=[Depends(exigir_chave)])
+def ativar_verificacao(verificacao_id: int, dados: AlterarVerificacao):
+    """Liga ou desliga uma verificação (ex.: durante uma manutenção planeada)."""
+    with ligar_bd() as conn:
+        linha = conn.execute("UPDATE verificacoes SET ativa = %s WHERE id = %s RETURNING id, ativa",
+                             (dados.ativa, verificacao_id)).fetchone()
+    if linha is None:
+        raise HTTPException(status_code=404, detail="Verificação não encontrada.")
+    return linha
+
+
+@app.delete("/api/verificacoes/{verificacao_id}", status_code=204, dependencies=[Depends(exigir_chave)])
+def apagar_verificacao(verificacao_id: int):
+    with ligar_bd() as conn:
+        if conn.execute("DELETE FROM verificacoes WHERE id = %s RETURNING id", (verificacao_id,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail="Verificação não encontrada.")
 
 
 # ----------------------------------------------------------------------------- API: tickets

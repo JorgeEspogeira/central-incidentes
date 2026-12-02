@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "macros.html" import estado_evento %}
+{% block titulo %}Verificações — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>Verificações da sonda</h1>
+<p class="nota">A sonda testa cada serviço de fora, como um utilizador o veria, sem instalar nada no servidor.
+  Cada resultado é um evento ok/falha que passa pelo motor e pela política do serviço.</p>
+<table>
+  <tr><th>Serviço</th><th>Tipo</th><th>Alvo</th><th>De quanto em quanto</th><th>Último resultado</th><th>Quando</th></tr>
+  {% for v in verificacoes %}
+  <tr>
+    <td>{{ v.servico }}</td>
+    <td>{{ {"http": "HTTP", "tcp": "porta TCP", "tls": "certificado"}[v.tipo] }}
+        {% if v.limite_ms %}<small>(&lt; {{ v.limite_ms }} ms)</small>{% endif %}
+        {% if v.texto_esperado %}<small>(texto «{{ v.texto_esperado }}»)</small>{% endif %}
+        {% if v.tipo == 'tls' %}<small>(aviso a {{ v.dias_aviso }} dias)</small>{% endif %}</td>
+    <td><code>{{ v.alvo }}</code></td>
+    <td>{% if v.ativa %}{{ v.intervalo_s }} s{% else %}<em>desligada</em>{% endif %}</td>
+    <td>{% if v.ultimo_estado %}{{ estado_evento({'tipo': 'estado', 'estado': v.ultimo_estado}) }}
+        {{ v.ultimo_detalhe }}{% else %}—{% endif %}</td>
+    <td>{{ v.ultima_em | hora("%H:%M:%S") }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">Ainda não há verificações. Crie-as com <code>POST /api/verificacoes</code>.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

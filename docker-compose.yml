@@ -1,7 +1,7 @@
 # Central de Incidentes — projeto M2 de Tópicos Avançados de Computação
 #
 # Arrancar:  docker compose up -d --build
-# Abrir:     http://localhost:8080
+# Abrir:     http://localhost:8080   (utilizadores de demonstração: ines / sara, password Turno-2026)
 # Parar:     docker compose down        (os dados ficam guardados no volume)
 
 name: central-incidentes-m2
@@ -28,9 +28,10 @@ services:
     # Sem "ports": a base de dados não fica exposta no computador,
     # só a aplicação lhe acede pela rede interna do Docker.
 
-  # Aplicação web (FastAPI)
+  # Aplicação web (FastAPI). A mesma imagem serve também a sonda e o laboratório.
   app:
     build: ./app
+    image: central-incidentes-m2/app:latest
     restart: unless-stopped
     depends_on:
       db:
@@ -48,6 +49,53 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-Turno-2026}
     ports:
       - "${APP_PORT:-8080}:8000"
+    # "Saudável" quando responde em /saude (a sonda só arranca depois disso: as tabelas já existem).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/saude', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Sonda: corre as verificações (HTTP, porta TCP, certificado) e envia os resultados ao motor.
+  sonda:
+    image: central-incidentes-m2/app:latest
+    pull_policy: never          # usa a imagem construída para a "app"
+    command: ["python", "sonda.py"]
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: central
+      DB_USER: central
+      DB_PASSWORD: ${DB_PASSWORD:-Central-Lab-2026}
+      # 1 = na primeira vez, cria serviços e verificações para o laboratório de testes
+      SONDA_LAB: ${SONDA_LAB:-1}
+      SONDA_INTERVALO_LAB: ${SONDA_INTERVALO_LAB:-15}
+      # Certificado do laboratório (auto-assinado), para a verificação de certificado confiar nele
+      SONDA_CA_EXTRA: /partilha/lab-ca.pem
+    volumes:
+      - partilha:/partilha:ro
+
+  # Laboratório: serviços falsos que falham de propósito (ver app/lab.py).
+  lab:
+    image: central-incidentes-m2/app:latest
+    pull_policy: never
+    command: ["python", "lab.py"]
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started     # garante que a imagem já foi construída
+    environment:
+      LAB_CERT_DIAS: ${LAB_CERT_DIAS:-10}
+    volumes:
+      - partilha:/partilha
+    # Só acessível a partir deste computador (127.0.0.1), para controlar o laboratório na demonstração:
+    #   http://localhost:9000/controlo/site?estado=baixo
+    ports:
+      - "127.0.0.1:${LAB_PORT:-9000}:9000"
 
 volumes:
   dados-bd:
+  partilha:      # certificado do laboratório, partilhado com a sonda

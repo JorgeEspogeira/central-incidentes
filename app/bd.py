@@ -133,6 +133,26 @@ END $$;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS recuperado_em timestamptz;
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS reaberturas integer NOT NULL DEFAULT 0;
 
+-- Fase 6: verificações feitas pela sonda (de fora, sem agente no servidor verificado).
+-- Cada verificação gera eventos de estado do serviço, com a chave igual ao tipo (http, tcp, tls).
+CREATE TABLE IF NOT EXISTS verificacoes (
+    id              serial PRIMARY KEY,
+    servico_id      integer NOT NULL REFERENCES servicos(id) ON DELETE CASCADE,
+    tipo            text NOT NULL CHECK (tipo IN ('http', 'tcp', 'tls')),
+    alvo            text NOT NULL,                        -- URL (http) ou host:porta (tcp, tls)
+    intervalo_s     integer NOT NULL DEFAULT 30 CHECK (intervalo_s BETWEEN 10 AND 3600),
+    timeout_s       integer NOT NULL DEFAULT 5 CHECK (timeout_s BETWEEN 1 AND 30),
+    limite_ms       integer CHECK (limite_ms BETWEEN 50 AND 60000),   -- http: acima disto é "lento"
+    texto_esperado  text,                                 -- http: a página tem de conter este texto
+    dias_aviso      integer NOT NULL DEFAULT 14 CHECK (dias_aviso BETWEEN 1 AND 365),   -- tls
+    ativa           boolean NOT NULL DEFAULT true,
+    ultima_em       timestamptz,
+    ultimo_estado   text CHECK (ultimo_estado IN ('ok', 'falha')),
+    ultimo_detalhe  text,
+    criada_em       timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (servico_id, tipo)                              -- uma verificação de cada tipo por serviço
+);
+
 -- Utilizadores das páginas web (técnicos de turno).
 CREATE TABLE IF NOT EXISTS utilizadores (
     username   text PRIMARY KEY,

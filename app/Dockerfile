@@ -20,7 +20,8 @@ COPY tests ./tests
 COPY exemplos ./exemplos
 
 # Correr com um utilizador sem privilégios (nunca como root).
-RUN useradd --system --uid 10001 central
+# /partilha: pasta onde o laboratório deixa o seu certificado para a sonda.
+RUN useradd --system --uid 10001 central && mkdir /partilha && chown 10001 /partilha
 USER 10001
 
 EXPOSE 8000

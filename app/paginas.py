@@ -120,3 +120,10 @@ def fechar(request: Request, ticket_id: int, classificacao: str = Form(""), nota
                            codigo=400)
     request.session["aviso"] = f"Ticket #{ticket_id} fechado."
     return RedirectResponse(f"/tickets/{ticket_id}", status_code=303)
+
+
+@router.get("/verificacoes", response_class=HTMLResponse)
+def pagina_verificacoes(request: Request, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        verificacoes = consultas.listar_verificacoes(conn)
+    return mostrar(request, "verificacoes.html", {"verificacoes": verificacoes})
