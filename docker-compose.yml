@@ -1,0 +1,47 @@
+# Central de Incidentes — projeto M2 de Tópicos Avançados de Computação
+#
+# Arrancar:  docker compose up -d --build
+# Abrir:     http://localhost:8080
+# Parar:     docker compose down        (os dados ficam guardados no volume)
+
+name: central-incidentes-m2
+
+services:
+  # Base de dados PostgreSQL
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: central
+      POSTGRES_USER: central
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Central-Lab-2026}
+      # UTF-8 para guardar bem os acentos (a imagem Alpine usaria SQL_ASCII por omissão).
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - dados-bd:/var/lib/postgresql/data
+    # A aplicação só arranca quando a base de dados responder.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U central -d central"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Sem "ports": a base de dados não fica exposta no computador,
+    # só a aplicação lhe acede pela rede interna do Docker.
+
+  # Aplicação web (FastAPI)
+  app:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_NAME: central
+      DB_USER: central
+      DB_PASSWORD: ${DB_PASSWORD:-Central-Lab-2026}
+    ports:
+      - "${APP_PORT:-8080}:8000"
+
+volumes:
+  dados-bd:

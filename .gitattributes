@@ -1,0 +1,5 @@
+# Manter fins de linha Unix (LF) nos ficheiros que correm dentro dos contentores, mesmo em Windows.
+*.py text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf

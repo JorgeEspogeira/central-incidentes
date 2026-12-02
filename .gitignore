@@ -1,0 +1,8 @@
+# Ficheiro com as passwords locais (nunca vai para o GitHub)
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
