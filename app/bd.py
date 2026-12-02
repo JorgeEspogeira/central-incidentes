@@ -153,6 +153,20 @@ CREATE TABLE IF NOT EXISTS verificacoes (
     UNIQUE (servico_id, tipo)                              -- uma verificação de cada tipo por serviço
 );
 
+-- Fase 7: decisões sobre as políticas sugeridas pela app (aprovadas ou rejeitadas por uma pessoa).
+CREATE TABLE IF NOT EXISTS decisoes_politica (
+    id                 serial PRIMARY KEY,
+    servico_id         integer NOT NULL REFERENCES servicos(id) ON DELETE CASCADE,
+    politica_anterior  text NOT NULL,
+    politica_sugerida  text NOT NULL CHECK (politica_sugerida IN ('A', 'B', 'C')),
+    decisao            text NOT NULL CHECK (decisao IN ('aprovada', 'rejeitada')),
+    motivo             text NOT NULL,           -- a explicação que a app mostrou
+    metricas           jsonb NOT NULL,          -- os números em que a sugestão se baseou
+    nota               text,
+    decidida_por       text NOT NULL,
+    decidida_em        timestamptz NOT NULL DEFAULT now()
+);
+
 -- Utilizadores das páginas web (técnicos de turno).
 CREATE TABLE IF NOT EXISTS utilizadores (
     username   text PRIMARY KEY,

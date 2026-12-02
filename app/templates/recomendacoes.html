@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block titulo %}Recomendações — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>Recomendações de política</h1>
+<p class="nota">Para cada serviço, a app repete o histórico dos últimos {{ dias }} dias com cada política e mostra o que
+  teria acontecido. Cada episódio de falha conta como <strong>real</strong> ou <strong>falso</strong>: pela classificação
+  do técnico ao fechar o ticket ou, sem classificação, automaticamente (recuperou sozinho em menos de 2 minutos = falso).
+  Só se sugere uma política que não perde mais problemas reais. Nada muda sem aprovação.</p>
+
+{% set sem_falhas = analises | selectattr("episodios", "equalto", 0) | map(attribute="servico") | list %}
+{% for a in analises if a.episodios > 0 %}
+<section class="cartao {% if a.sugestao %}com-sugestao{% endif %}">
+  <h2>{{ a.servico }} <small>{{ NOMES[a.criticidade] }} · política atual {{ a.politica }}{% if a.politica == 'H' %} (→ {{ a.efetiva }}){% endif %}</small></h2>
+  <p class="nota">{{ a.eventos }} {{ "verificação" if a.eventos == 1 else "verificações" }} ·
+    {{ a.episodios }} {{ "episódio" if a.episodios == 1 else "episódios" }} de falha
+    ({{ a.reais }} {{ "real" if a.reais == 1 else "reais" }}, {{ a.falsos }} {{ "falso" if a.falsos == 1 else "falsos" }};
+    {{ a.classificados }} {{ "classificado" if a.classificados == 1 else "classificados" }} por técnicos)</p>
+  <table>
+    <tr><th>Política</th><th>Tickets que abriria</th><th>Falsos alertas</th><th>Problemas reais detetados</th>
+        <th>Problemas reais perdidos</th><th>Atraso médio a detetar</th></tr>
+    {% for r in a.resultados %}
+    <tr class="{% if r.politica == a.efetiva %}atual{% endif %} {% if r.politica == a.sugestao %}sugerida{% endif %}">
+      <td>{{ NOMES_POLITICAS[r.politica] }}{% if r.politica == a.efetiva %} <small>(atual)</small>{% endif %}
+          {% if r.politica == a.sugestao %} <strong>(sugerida)</strong>{% endif %}</td>
+      <td>{{ r.tickets }}</td><td>{{ r.falsos }}</td><td>{{ r.reais_detetados }}</td>
+      <td>{% if r.reais_perdidos %}<span class="erro">{{ r.reais_perdidos }}</span>{% else %}0{% endif %}</td>
+      <td>{% if r.atraso_medio_s is not none %}{{ r.atraso_medio_s }} s{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if a.sugestao %}
+  <div class="sugestao">
+    <p><strong>Sugestão: mudar para a política {{ a.sugestao }}.</strong> {{ a.motivo }}</p>
+    <form method="post" action="/recomendacoes/{{ a.servico_id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="politica_sugerida" value="{{ a.sugestao }}">
+      <label for="nota-{{ a.servico_id }}">Nota (opcional)</label>
+      <input id="nota-{{ a.servico_id }}" name="nota" maxlength="1000">
+      <button type="submit" name="decisao" value="aprovar">Aprovar</button>
+      <button type="submit" name="decisao" value="rejeitar" class="secundario">Rejeitar</button>
+    </form>
+  </div>
+  {% elif a.sugestao_suprimida %}
+  <p class="nota">Sugestão de mudar para {{ a.sugestao_suprimida }} rejeitada por {{ a.suprimida_por.decidida_por }}
+    em {{ a.suprimida_por.decidida_em | hora("%d/%m %H:%M") }}. Volta a ser proposta quando houver novos tickets fechados.</p>
+  {% else %}
+  <p class="nota">{{ a.motivo }}</p>
+  {% endif %}
+</section>
+{% else %}
+<p>Nenhum serviço teve falhas nos últimos {{ dias }} dias.</p>
+{% endfor %}
+{% if sem_falhas %}
+<p class="nota">Sem falhas nos últimos {{ dias }} dias (nada a sugerir): {{ sem_falhas | join(", ") }}.</p>
+{% endif %}
+
+<h2>Decisões</h2>
+<table>
+  <tr><th>Quando</th><th>Serviço</th><th>Mudança</th><th>Decisão</th><th>Por</th><th>Motivo apresentado</th><th>Nota</th></tr>
+  {% for d in decisoes %}
+  <tr><td>{{ d.decidida_em | hora("%d/%m %H:%M") }}</td><td>{{ d.servico }}</td>
+      <td>{{ d.politica_anterior }} → {{ d.politica_sugerida }}</td><td>{{ d.decisao }}</td><td>{{ d.decidida_por }}</td>
+      <td>{{ d.motivo }}</td><td>{{ d.nota or "" }}</td></tr>
+  {% else %}
+  <tr><td colspan="7">Ainda não há decisões.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

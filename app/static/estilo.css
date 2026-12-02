@@ -58,3 +58,15 @@ button { margin-top: .8rem; padding: .5rem 1.1rem; font: inherit; border: 0; bor
 .filtros a.ativo { font-weight: 700; text-decoration: none; color: var(--texto); }
 .caixa-login { max-width: 22rem; margin: 4rem auto; }
 .caixa-login button { width: 100%; }
+
+/* Recomendações (fase 7) */
+.cartao { border: 1px solid var(--linha); border-radius: .5rem; padding: 1rem; margin: 1.2rem 0; }
+.cartao h2 { margin-top: 0; }
+.cartao h2 small { font-weight: 400; color: var(--suave); font-size: .9rem; }
+.cartao.com-sugestao { border-color: var(--azul); }
+tr.atual td { background: var(--fundo); }
+tr.sugerida td { background: #ddf4ff; }
+.sugestao { margin-top: .8rem; padding: .8rem; border-radius: .35rem; background: #ddf4ff; }
+.sugestao input { max-width: 24rem; }
+.sugestao button { margin-right: .5rem; }
+button.secundario { background: #fff; color: var(--texto); border: 1px solid #8c959f; }

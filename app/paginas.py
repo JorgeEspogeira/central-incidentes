@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+import analise
 import consultas
 from politicas import NOMES_POLITICAS
 from autenticacao import autenticar, iniciar_sessao, token_csrf, utilizador_atual, validar_csrf
@@ -127,3 +128,34 @@ def pagina_verificacoes(request: Request, utilizador=Depends(utilizador_atual)):
     with ligar_bd() as conn:
         verificacoes = consultas.listar_verificacoes(conn)
     return mostrar(request, "verificacoes.html", {"verificacoes": verificacoes})
+
+
+# ----------------------------------------------------------------------------- recomendações (fase 7)
+
+@router.get("/recomendacoes", response_class=HTMLResponse)
+def pagina_recomendacoes(request: Request, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        contexto = {"analises": analise.analisar_todos(conn), "decisoes": analise.historico_decisoes(conn),
+                    "dias": analise.DIAS_ANALISE}
+    return mostrar(request, "recomendacoes.html", contexto)
+
+
+@router.post("/recomendacoes/{servico_id}")
+def decidir_recomendacao(request: Request, servico_id: int, decisao: str = Form(""),
+                         politica_sugerida: str = Form(""), nota: str = Form(""), csrf_token: str = Form(""),
+                         utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    if decisao not in ("aprovar", "rejeitar"):
+        request.session["aviso"] = "Escolha aprovar ou rejeitar."
+        return RedirectResponse("/recomendacoes", status_code=303)
+    with ligar_bd() as conn:
+        try:
+            nome = analise.decidir(conn, servico_id, decisao == "aprovar", politica_sugerida,
+                                   utilizador["username"], nota)
+        except analise.DecisaoInvalida as erro:
+            conn.rollback()
+            request.session["aviso"] = str(erro)
+            return RedirectResponse("/recomendacoes", status_code=303)
+    request.session["aviso"] = (f"{nome}: política {politica_sugerida} aplicada." if decisao == "aprovar"
+                                else f"{nome}: sugestão rejeitada.")
+    return RedirectResponse("/recomendacoes", status_code=303)

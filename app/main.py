@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
+import analise
 import consultas
 import paginas
 from adaptadores import generico, wazuh
@@ -298,6 +299,16 @@ def ver_ticket(ticket_id: int):
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket não encontrado.")
     return ticket
+
+
+# ----------------------------------------------------------------------------- API: recomendações
+
+@app.get("/api/recomendacoes", dependencies=[Depends(exigir_leitura)])
+def listar_recomendacoes():
+    """Para cada serviço: o que cada política teria feito no histórico e a sugestão (se houver).
+    Aprovar ou rejeitar faz-se nas páginas web, por uma pessoa."""
+    with ligar_bd() as conn:
+        return analise.analisar_todos(conn)
 
 
 # ----------------------------------------------------------------------------- saúde

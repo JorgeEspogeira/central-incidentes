@@ -7,16 +7,34 @@ para que quem está de turno siga tickets em vez de olhar para alertas.
 
 ## O que a torna diferente
 
-A app **aprende com o fecho dos tickets**:
+A app **aprende com o fecho dos tickets** e sugere, para cada serviço, a política que teria funcionado
+melhor no seu histórico real. Página **Recomendações** (`app/recomendacao.py` e `app/analise.py`).
 
-1. Ao fechar um ticket, o técnico indica se era um **problema real** ou um **falso alerta**.
-   A app regista também sinais automáticos (ex.: o ticket recuperou sozinho em poucos minutos).
-2. Para cada serviço, a app repete o histórico real de alertas com cada política (A, B, C, H)
-   e mostra o que teria acontecido: tickets falsos evitados, atraso na deteção, problemas reais perdidos.
-3. Com dados suficientes, **sugere** a melhor política para esse serviço. Um humano aprova ou rejeita,
-   e a decisão fica registada.
+1. **O técnico ensina a app.** Ao fechar um ticket, indica se era um **problema real** ou um **falso alerta**.
+2. **Episódios.** O histórico ok/falha de cada serviço (últimos 7 dias) é dividido em episódios de falha:
+   um episódio começa numa falha e acaba com 3 verificações ok seguidas (a regra da recuperação).
+3. **Rótulos.** Cada episódio é **real** ou **falso**:
+   - pela classificação do técnico, se o episódio pertence a um ticket fechado;
+   - sem classificação, automaticamente: recuperou sozinho em menos de 2 minutos → falso;
+     falhou mais tempo (ou ainda está a falhar) → real, por prudência.
+4. **Repetição do histórico.** Para cada política (A, B, C) a app calcula em que episódios teria aberto
+   ticket: falsos alertas, problemas reais detetados e perdidos, atraso médio a detetar.
+5. **Sugestão**, com três regras:
+   - **segurança**: só entram as políticas que não perdem mais problemas reais do que a melhor possível;
+   - entre essas, a que abre **menos falsos alertas**; em empate, a que deteta **mais cedo**;
+   - só com dados suficientes: pelo menos 5 episódios, 2 deles classificados por técnicos.
+6. **Decisão humana.** A sugestão só é aplicada quando alguém a **aprova**. Antes de aplicar, a análise
+   é recalculada (se entretanto chegaram dados que mudam a sugestão, a aprovação é recusada).
+   Aprovações e rejeições ficam registadas com o motivo, os números e quem decidiu.
+   Uma sugestão rejeitada só volta a aparecer quando houver novos tickets fechados nesse serviço.
 
-Regra de segurança: nunca é sugerida uma política que, no histórico, teria deixado passar um problema real.
+Exemplo (testado): um serviço "normal" (política H → C) com 5 falhas aos pares e uma avaria de 3 minutos.
+A política C abriu 6 tickets; o técnico fechou 5 como falso alerta e 1 como real. A app mostra que a
+política B teria aberto só 1 ticket (o real), sem perder nenhum problema, detetando-o 15 s mais tarde,
+e sugere B. Depois de aprovada, novas falhas aos pares já não abrem tickets.
+
+Quando um ticket é reaberto várias vezes antes de ser fechado, a classificação do técnico vale para
+todos os episódios desse ticket.
 
 ### Porque não usa IA para decidir
 
@@ -35,7 +53,7 @@ Até 17/12 (caminho principal):
 - [x] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [x] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
 - [x] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
-- [ ] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
+- [x] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
 
 Até 30/12:
 
@@ -118,7 +136,7 @@ Para **fechar** um ticket é obrigatório indicar:
 - se era um **problema real** ou um **falso alerta**;
 - um **resumo** do que foi feito.
 
-Fica registado quem fechou e quando. A classificação é a base da recomendação por serviço (fase 7):
+Fica registado quem fechou e quando. A classificação é a base da recomendação por serviço (ver "O que a torna diferente"):
 é assim que a app aprende que alertas de cada serviço costumam ser falsos.
 
 Segurança das páginas:
@@ -268,6 +286,8 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | `/api/verificacoes` | GET | Verificações e último resultado de cada uma |
 | `/api/verificacoes/{id}` | PATCH / DELETE | Ligar/desligar (`{"ativa": false}`) ou apagar uma verificação |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
+| `/recomendacoes` | — | Página: análise por serviço, aprovar / rejeitar sugestões, decisões |
+| `/api/recomendacoes` | GET | A mesma análise em JSON (aprovar só nas páginas, por uma pessoa) |
 | `/api/tickets` | GET | Lista os tickets (`?estado=ativo`, `aberto`, `recuperado` ou `fechado`) |
 | `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
@@ -289,6 +309,8 @@ app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)
 app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
 app/motor.py         motor de decisão: eventos de estado e ocorrências
 app/politicas.py     políticas de alerta A, B, C e H
+app/recomendacao.py  recomendação: episódios, rótulos, repetição do histórico, sugestão (sem base de dados)
+app/analise.py       liga a recomendação aos dados de cada serviço; aprovar / rejeitar
 app/verificacoes.py  verificações da sonda: http, tcp, tls
 app/sonda.py         sonda (contentor próprio): corre as verificações e envia os resultados ao motor
 app/lab.py           laboratório de testes (contentor próprio): serviços que falham de propósito
