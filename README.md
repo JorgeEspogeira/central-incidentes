@@ -29,7 +29,7 @@ que a acompanham, e nada é aplicado sem aprovação humana.
 Até 17/12 (caminho principal):
 
 - [x] Fase 1 — Estrutura: Docker Compose com PostgreSQL e uma aplicação FastAPI mínima
-- [ ] Fase 2 — Serviços e alertas: tabelas e API que recebe eventos "ok/falha"
+- [x] Fase 2 — Serviços e alertas: tabelas e API que recebe eventos "ok/falha"
 - [ ] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
 - [ ] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [ ] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
@@ -56,17 +56,51 @@ docker compose up -d --build
 - Aplicação: http://localhost:8080
 - Verificação de saúde: http://localhost:8080/saude
 
+- Documentação da API: http://localhost:8080/docs
+
 Para parar: `docker compose down` (os dados ficam no volume `dados-bd`).
 
 Para mudar a porta ou a password da base de dados, copie `.env.example` para `.env` e altere os valores
 antes do primeiro arranque.
+
+## Experimentar a API
+
+As rotas que escrevem dados pedem o cabeçalho `X-API-Key` (por omissão `chave-lab-2026`, ver `.env.example`).
+
+Pelo browser: abrir http://localhost:8080/docs, clicar em **Authorize**, pôr a chave e usar **Try it out**.
+
+Pelo PowerShell (Windows):
+
+```powershell
+$h = @{ "X-API-Key" = "chave-lab-2026" }
+
+# Registar um serviço
+Invoke-RestMethod -Method Post http://localhost:8080/api/servicos -Headers $h `
+  -ContentType "application/json" -Body '{"nome":"site-loja","criticidade":"critico"}'
+
+# Enviar um evento de falha
+Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h `
+  -ContentType "application/json" -Body '{"servico":"site-loja","estado":"falha","detalhe":"HTTP 503"}'
+
+# Ver os últimos eventos
+Invoke-RestMethod http://localhost:8080/api/eventos
+```
+
+| Rota | Método | O que faz |
+|------|--------|-----------|
+| `/api/servicos` | POST | Regista um serviço (`nome`, `criticidade`: critico / normal / baixo) |
+| `/api/servicos` | GET | Lista os serviços com o último estado |
+| `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
+| `/api/eventos` | GET | Últimos eventos (`?servico=...&limite=...`) |
+| `/saude` | GET | Verifica a aplicação e a base de dados |
 
 ## Estrutura
 
 ```
 docker-compose.yml   serviços: db (PostgreSQL 16) e app (FastAPI)
 app/Dockerfile       imagem da aplicação
-app/main.py          código da aplicação
+app/main.py          rotas da API e páginas
+app/bd.py            ligação à base de dados e criação das tabelas
 ```
 
 ## Registo de utilização de IA
