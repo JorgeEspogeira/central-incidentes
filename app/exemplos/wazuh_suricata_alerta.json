@@ -1,0 +1,36 @@
+{
+  "timestamp": "2026-12-02T10:00:00.000+0000",
+  "rule": {
+    "level": 3,
+    "description": "Suricata: Alert - ET SCAN Nmap Scripting Engine User-Agent Detected (Nmap Scripting Engine)",
+    "id": "86601",
+    "firedtimes": 1,
+    "mail": false,
+    "groups": ["ids", "suricata"]
+  },
+  "agent": { "id": "001", "name": "web01", "ip": "192.0.2.10" },
+  "manager": { "name": "wazuh-lab" },
+  "id": "1764669600.123456",
+  "decoder": { "name": "json" },
+  "data": {
+    "timestamp": "2026-12-02T10:00:00.000000+0000",
+    "flow_id": "1234567890123456",
+    "in_iface": "eth0",
+    "event_type": "alert",
+    "src_ip": "203.0.113.7",
+    "src_port": "51432",
+    "dest_ip": "192.0.2.10",
+    "dest_port": "80",
+    "proto": "TCP",
+    "alert": {
+      "action": "allowed",
+      "gid": "1",
+      "signature_id": "2009358",
+      "rev": "7",
+      "signature": "ET SCAN Nmap Scripting Engine User-Agent Detected (Nmap Scripting Engine)",
+      "category": "Web Application Attack",
+      "severity": "1"
+    }
+  },
+  "location": "/var/log/suricata/eve.json"
+}

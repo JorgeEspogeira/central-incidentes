@@ -1,4 +1,4 @@
-"""Acesso à base de dados: ligação e criação das tabelas."""
+"""Acesso à base de dados: ligação e criação/atualização das tabelas."""
 
 import os
 
@@ -22,30 +22,59 @@ def ligar_bd():
     )
 
 
-# "IF NOT EXISTS": pode correr em todos os arranques sem apagar dados.
+# Este script corre em todos os arranques. Usa sempre "IF NOT EXISTS" para:
+#   * criar as tabelas numa base de dados nova;
+#   * atualizar uma base de dados de uma fase anterior SEM apagar dados.
 TABELAS = """
--- Serviços monitorizados (um site, um servidor, uma base de dados, ...)
+-- Serviços / origens dos alertas (um site, um servidor, um agente do Wazuh, ...)
 CREATE TABLE IF NOT EXISTS servicos (
     id          serial PRIMARY KEY,
     nome        text NOT NULL UNIQUE,
-    -- A criticidade vai decidir mais tarde quão depressa um alerta vira ticket.
+    -- A criticidade decide quão depressa um alerta de estado vira ticket.
     criticidade text NOT NULL DEFAULT 'normal'
                 CHECK (criticidade IN ('critico', 'normal', 'baixo')),
     criado_em   timestamptz NOT NULL DEFAULT now()
 );
+-- Quem criou o serviço: 'manual' (pela API) ou o nome da integração (ex.: 'wazuh'),
+-- porque os agentes do Wazuh aparecem sem ninguém os registar antes.
+ALTER TABLE servicos ADD COLUMN IF NOT EXISTS criado_por text NOT NULL DEFAULT 'manual';
 
--- Cada verificação de um serviço: correu bem ("ok") ou falhou ("falha").
+-- Eventos recebidos de qualquer fonte, já traduzidos para o formato interno.
 CREATE TABLE IF NOT EXISTS eventos (
     id          bigserial PRIMARY KEY,
     servico_id  integer NOT NULL REFERENCES servicos(id) ON DELETE CASCADE,
-    estado      text NOT NULL CHECK (estado IN ('ok', 'falha')),
+    estado      text CHECK (estado IN ('ok', 'falha')),
     detalhe     text,
-    origem      text NOT NULL DEFAULT 'api',
+    origem      text NOT NULL DEFAULT 'api',     -- fonte: api, sonda, wazuh, alertmanager, ...
     recebido_em timestamptz NOT NULL DEFAULT now()
 );
-
--- Para encontrar depressa os últimos eventos de um serviço.
 CREATE INDEX IF NOT EXISTS eventos_servico_data ON eventos (servico_id, recebido_em DESC);
+
+-- Dois tipos de evento:
+--   'estado'     -> algo está "ok" ou em "falha" (sonda, Prometheus, ...): há recuperação.
+--   'ocorrencia' -> algo aconteceu (alerta do Wazuh, do Suricata, ...): não há um "ok" depois.
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS tipo text NOT NULL DEFAULT 'estado'
+    CHECK (tipo IN ('estado', 'ocorrencia'));
+-- Severidade comum a todas as fontes (cada adaptador converte a escala da sua fonte).
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS severidade text NOT NULL DEFAULT 'media'
+    CHECK (severidade IN ('baixa', 'media', 'alta', 'critica'));
+-- O que agrupa eventos no mesmo ticket ('' = o serviço todo; ex.: 'regra 86601 | 203.0.113.7').
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS chave text NOT NULL DEFAULT '';
+-- Identificador do alerta na fonte (para não contar duas vezes o mesmo alerta).
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS id_externo text;
+-- O alerta original completo, tal como chegou (consulta e auditoria).
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS dados jsonb;
+-- Um evento de estado tem sempre "ok"/"falha"; uma ocorrência não tem.
+ALTER TABLE eventos ALTER COLUMN estado DROP NOT NULL;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'eventos_tipo_estado') THEN
+        ALTER TABLE eventos ADD CONSTRAINT eventos_tipo_estado CHECK (
+            (tipo = 'estado' AND estado IS NOT NULL) OR (tipo = 'ocorrencia' AND estado IS NULL));
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS eventos_sem_repetidos ON eventos (origem, id_externo)
+    WHERE id_externo IS NOT NULL;
+CREATE INDEX IF NOT EXISTS eventos_servico_chave_data ON eventos (servico_id, chave, recebido_em DESC);
 
 -- Tickets: o que o técnico de turno acompanha, em vez de olhar para alertas.
 CREATE TABLE IF NOT EXISTS tickets (
@@ -53,19 +82,25 @@ CREATE TABLE IF NOT EXISTS tickets (
     servico_id  integer NOT NULL REFERENCES servicos(id) ON DELETE CASCADE,
     titulo      text NOT NULL,
     estado      text NOT NULL DEFAULT 'aberto' CHECK (estado IN ('aberto', 'fechado')),
-    politica    text NOT NULL,          -- política que decidiu abrir o ticket (A, B, C ou H)
+    politica    text NOT NULL,          -- regra que decidiu abrir o ticket
     motivo      text NOT NULL,          -- explicação da decisão, em texto
     aberto_em   timestamptz NOT NULL DEFAULT now(),
     fechado_em  timestamptz
 );
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS tipo text NOT NULL DEFAULT 'estado'
+    CHECK (tipo IN ('estado', 'ocorrencia'));
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS chave text NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS severidade text NOT NULL DEFAULT 'media'
+    CHECK (severidade IN ('baixa', 'media', 'alta', 'critica'));
 
--- Garantia na própria base de dados: no máximo UM ticket não fechado por serviço.
--- Mesmo que cheguem dois alertas ao mesmo tempo, nunca há tickets duplicados.
-CREATE UNIQUE INDEX IF NOT EXISTS tickets_um_ativo_por_servico
-    ON tickets (servico_id) WHERE estado <> 'fechado';
+-- Garantia na própria base de dados: no máximo UM ticket não fechado por serviço e chave.
+-- (Na fase 3 era só por serviço; agora o mesmo servidor pode ter um ticket de
+--  "scan de portas de X" e outro de "logins SSH falhados" ao mesmo tempo.)
+DROP INDEX IF EXISTS tickets_um_ativo_por_servico;
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_um_ativo_por_chave
+    ON tickets (servico_id, chave) WHERE estado <> 'fechado';
 
 -- Cada evento pode ficar ligado ao ticket a que pertence (histórico do ticket).
--- ADD COLUMN IF NOT EXISTS: atualiza bases de dados criadas na fase 2 sem as apagar.
 ALTER TABLE eventos ADD COLUMN IF NOT EXISTS ticket_id integer REFERENCES tickets(id) ON DELETE SET NULL;
 """
 

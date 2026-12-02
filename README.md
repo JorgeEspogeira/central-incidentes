@@ -31,14 +31,15 @@ Até 17/12 (caminho principal):
 - [x] Fase 1 — Estrutura: Docker Compose com PostgreSQL e uma aplicação FastAPI mínima
 - [x] Fase 2 — Serviços e alertas: tabelas e API que recebe eventos "ok/falha"
 - [x] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
+- [x] Fase 3b — Modelo de eventos para várias fontes: estado e ocorrência, adaptadores, Wazuh (com Suricata)
 - [ ] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [ ] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
-- [ ] Fase 6 — Recomendação de política por serviço (repetição do histórico + fechos)
+- [ ] Fase 6 — Sonda própria (HTTP, tempo de resposta, conteúdo, porta TCP, certificado) e laboratório de testes
+- [ ] Fase 7 — Recomendação de política por serviço (repetição do histórico + fechos)
 
 Até 30/12:
 
-- [ ] Fase 7 — Sonda própria e laboratório de serviços de teste
-- [ ] Fase 8 — Importação CSV e comparação global de políticas
+- [ ] Fase 8 — Integração com Prometheus/Alertmanager (CPU, memória, disco) e importação CSV
 - [ ] Fase 9 — Passagem de turno, resumo de resolução e sugestões de runbook
 - [ ] Fase 10 — Severidade que sobe com o tempo
 - [ ] Fase 11 — Dashboard Grafana
@@ -67,19 +68,76 @@ antes do primeiro arranque.
 
 Cada evento recebido passa pelo motor de decisão (`app/motor.py`), que faz duas perguntas:
 
-1. **Já existe um ticket aberto para este serviço?** Se sim, o evento é anexado a esse ticket.
-2. **Se não, a política manda abrir?** A política recebe as últimas 5 verificações do serviço
-   (`app/politicas.py`) e devolve a decisão e o motivo. Se for para abrir, é criado o ticket.
+1. **Já existe um ticket aberto para este serviço e esta chave?** Se sim, o evento é anexado a esse ticket.
+2. **Se não, deve abrir-se um ticket?**
+   - eventos de **estado**: a política recebe as últimas 5 verificações do serviço
+     (`app/politicas.py`) e devolve a decisão e o motivo;
+   - **ocorrências**: severidade alta ou crítica abre logo; as outras só quando houver
+     5 iguais (mesma chave) em 10 minutos.
 
 A resposta da API diz sempre o que foi decidido e porquê (`decisao.acao` e `decisao.motivo`).
 
 Não há tickets duplicados, por duas razões:
 
-- a base de dados só aceita **um ticket não fechado por serviço** (índice único parcial);
+- a base de dados só aceita **um ticket não fechado por serviço e chave** (índice único parcial);
 - o serviço é bloqueado (`SELECT ... FOR UPDATE`) enquanto o evento é decidido, por isso
-  dois alertas que chegam ao mesmo tempo são tratados um de cada vez.
+  dois alertas que chegam ao mesmo tempo são tratados um de cada vez
+  (testado com 20 alertas em paralelo: 1 ticket, 20 eventos anexados).
 
 Políticas disponíveis por agora: **A** (abre à primeira falha).
+
+## Fontes de alertas
+
+Cada fonte tem um **adaptador** (`app/adaptadores/`) que traduz o formato dela para um formato interno
+único (`app/modelo.py`). O motor nunca sabe de onde veio o evento: juntar uma fonte nova é escrever
+um adaptador, sem mexer no motor.
+
+Há dois tipos de evento:
+
+| Tipo | Exemplos | Quando abre ticket | Recuperação |
+|------|----------|--------------------|-------------|
+| **estado** (ok / falha) | sonda, API genérica, Prometheus | a política do serviço decide (por agora, A) | sim (fase 5) |
+| **ocorrência** | Wazuh, Suricata (via Wazuh) | severidade alta/crítica: logo; senão, 5 iguais em 10 min | não: fecha sempre uma pessoa |
+
+Todos os eventos têm: fonte, severidade (baixa / média / alta / crítica), chave de agrupamento
+(o que junta eventos no mesmo ticket), id na fonte (para não contar o mesmo alerta duas vezes)
+e o alerta original guardado em JSON.
+
+Fontes disponíveis:
+
+- **API genérica** — `POST /api/eventos` (eventos de estado).
+- **Wazuh** — `POST /api/integracoes/wazuh` (ocorrências). O agente do Wazuh passa a ser um serviço
+  (criado automaticamente). Nível do Wazuh → severidade: 0–6 baixa, 7–9 média, 10–12 alta, 13–15 crítica.
+  Para alertas do Suricata (regra 86601), a chave é a assinatura + IP de origem; para os outros,
+  a regra + IP de origem (se existir).
+
+### Exemplo: Wazuh com agentes e Suricata
+
+O Suricata (IDS de rede) escreve os alertas no `eve.json`; o agente Wazuh lê esse ficheiro;
+o Wazuh gera um alerta (regra 86601, nível 3) e envia-o para a Central de Incidentes.
+Como o nível 3 é severidade baixa, um alerta isolado só fica registado; 5 iguais (mesma assinatura e
+mesmo IP de origem) em 10 minutos abrem um ticket.
+
+O ficheiro `app/exemplos/wazuh_suricata_alerta.json` é um alerta fictício no formato do Wazuh 4.x.
+
+Ligação do Wazuh à Central de Incidentes, usando a integração `shuffle` que já vem com o Wazuh
+(envia cada alerta por webhook). No `ossec.conf` do Wazuh manager:
+
+```xml
+<integration>
+  <name>shuffle</name>
+  <hook_url>http://ENDERECO-DA-CENTRAL:8080/api/integracoes/wazuh?chave=A-SUA-API_KEY</hook_url>
+  <level>3</level>
+  <alert_format>json</alert_format>
+</integration>
+```
+
+A integração `shuffle` não deixa pôr cabeçalhos, por isso a chave vai no URL (`?chave=`);
+os logs da aplicação mostram `chave=***` em vez do valor.
+
+O que foi testado: o script oficial `integrations/shuffle.py` do Wazuh 4.14.11, a correr com um
+alerta deste formato, entregou-o à Central de Incidentes sem alterações. O Wazuh manager completo
+(a chamar o script automaticamente) não foi testado neste projeto.
 
 ## Experimentar a API
 
@@ -100,6 +158,10 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h -Co
 
 # Ver os tickets abertos
 Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" | ConvertTo-Json
+
+# Enviar o alerta de exemplo do Wazuh/Suricata (na pasta do projeto).
+# A 1.ª vez fica "registado"; repetir o mesmo ficheiro dá "repetido" (é o mesmo alerta).
+Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Headers $h -ContentType "application/json" -InFile app/exemplos/wazuh_suricata_alerta.json | ConvertTo-Json
 ```
 
 | Rota | Método | O que faz |
@@ -108,6 +170,7 @@ Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" | ConvertTo-
 | `/api/servicos` | GET | Lista os serviços com o último estado |
 | `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
 | `/api/eventos` | GET | Últimos eventos (`?servico=...&limite=...`) |
+| `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
 | `/api/tickets` | GET | Lista os tickets (`?estado=aberto` ou `fechado`) |
 | `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
@@ -118,9 +181,22 @@ Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" | ConvertTo-
 docker-compose.yml   serviços: db (PostgreSQL 16) e app (FastAPI)
 app/Dockerfile       imagem da aplicação
 app/main.py          rotas da API e páginas
-app/bd.py            ligação à base de dados e criação das tabelas
-app/motor.py         motor de decisão: o que fazer com cada evento
+app/bd.py            ligação à base de dados, criação e atualização das tabelas
+app/modelo.py        formato interno único dos eventos
+app/adaptadores/     um adaptador por fonte (generico.py, wazuh.py)
+app/ingestao.py      entrada de todos os eventos (grava e chama o motor)
+app/motor.py         motor de decisão: eventos de estado e ocorrências
 app/politicas.py     políticas de alerta (por agora, a política A)
+app/tests/           testes automáticos (pytest)
+app/exemplos/        alerta de exemplo do Wazuh com Suricata
+```
+
+## Testes automáticos
+
+Com a aplicação a correr:
+
+```
+docker compose exec app python -m pytest
 ```
 
 ## Registo de utilização de IA
