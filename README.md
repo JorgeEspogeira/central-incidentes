@@ -30,7 +30,7 @@ Até 17/12 (caminho principal):
 
 - [x] Fase 1 — Estrutura: Docker Compose com PostgreSQL e uma aplicação FastAPI mínima
 - [x] Fase 2 — Serviços e alertas: tabelas e API que recebe eventos "ok/falha"
-- [ ] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
+- [x] Fase 3 — Motor: a política A (1.ª falha) cria um ticket, sem duplicados
 - [ ] Fase 4 — Interface web: login, lista e detalhe de tickets; fecho com "real / falso alerta"
 - [ ] Fase 5 — Políticas B, C e H; recuperação e reabertura de tickets
 - [ ] Fase 6 — Recomendação de política por serviço (repetição do histórico + fechos)
@@ -63,6 +63,24 @@ Para parar: `docker compose down` (os dados ficam no volume `dados-bd`).
 Para mudar a porta ou a password da base de dados, copie `.env.example` para `.env` e altere os valores
 antes do primeiro arranque.
 
+## Como um alerta vira ticket
+
+Cada evento recebido passa pelo motor de decisão (`app/motor.py`), que faz duas perguntas:
+
+1. **Já existe um ticket aberto para este serviço?** Se sim, o evento é anexado a esse ticket.
+2. **Se não, a política manda abrir?** A política recebe as últimas 5 verificações do serviço
+   (`app/politicas.py`) e devolve a decisão e o motivo. Se for para abrir, é criado o ticket.
+
+A resposta da API diz sempre o que foi decidido e porquê (`decisao.acao` e `decisao.motivo`).
+
+Não há tickets duplicados, por duas razões:
+
+- a base de dados só aceita **um ticket não fechado por serviço** (índice único parcial);
+- o serviço é bloqueado (`SELECT ... FOR UPDATE`) enquanto o evento é decidido, por isso
+  dois alertas que chegam ao mesmo tempo são tratados um de cada vez.
+
+Políticas disponíveis por agora: **A** (abre à primeira falha).
+
 ## Experimentar a API
 
 As rotas que escrevem dados pedem o cabeçalho `X-API-Key` (por omissão `chave-lab-2026`, ver `.env.example`).
@@ -92,6 +110,8 @@ Invoke-RestMethod http://localhost:8080/api/eventos
 | `/api/servicos` | GET | Lista os serviços com o último estado |
 | `/api/eventos` | POST | Recebe um evento (`servico`, `estado`: ok / falha, `detalhe`) |
 | `/api/eventos` | GET | Últimos eventos (`?servico=...&limite=...`) |
+| `/api/tickets` | GET | Lista os tickets (`?estado=aberto` ou `fechado`) |
+| `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
 
 ## Estrutura
@@ -101,6 +121,8 @@ docker-compose.yml   serviços: db (PostgreSQL 16) e app (FastAPI)
 app/Dockerfile       imagem da aplicação
 app/main.py          rotas da API e páginas
 app/bd.py            ligação à base de dados e criação das tabelas
+app/motor.py         motor de decisão: o que fazer com cada evento
+app/politicas.py     políticas de alerta (por agora, a política A)
 ```
 
 ## Registo de utilização de IA

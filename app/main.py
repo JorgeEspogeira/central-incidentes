@@ -1,9 +1,10 @@
-"""Central de Incidentes — fase 2.
+"""Central de Incidentes — fase 3.
 
-Novidades desta fase:
-  * tabelas "servicos" e "eventos" na base de dados (ver bd.py);
-  * API para registar serviços e receber eventos "ok" / "falha" de qualquer sistema;
-  * a página inicial mostra os serviços e os últimos eventos.
+O que a aplicação faz até agora:
+  * guarda serviços e eventos "ok" / "falha" recebidos pela API (fase 2);
+  * cada evento passa pelo motor de decisão (motor.py), que abre um ticket
+    quando a política o indica, sem nunca criar tickets duplicados (fase 3);
+  * a página inicial mostra os tickets abertos, os serviços e os últimos eventos.
 
 As rotas que escrevem dados (POST) pedem uma chave no cabeçalho "X-API-Key".
 A documentação interativa da API fica em /docs (botão "Authorize" para pôr a chave).
@@ -22,6 +23,7 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from bd import criar_tabelas, ligar_bd
+from motor import processar_evento
 
 
 @asynccontextmanager
@@ -96,9 +98,16 @@ def listar_servicos():
 
 @app.post("/api/eventos", status_code=201, dependencies=[Depends(exigir_chave)])
 def receber_evento(dados: NovoEvento):
-    """Recebe o resultado de uma verificação (vindo de qualquer sistema de monitorização)."""
+    """Recebe o resultado de uma verificação (vindo de qualquer sistema de monitorização)
+    e devolve a decisão do motor: ticket criado, anexado a um ticket aberto, ou só registado."""
+    # Tudo dentro de uma transação: ou fica tudo gravado (evento + decisão), ou nada.
     with ligar_bd() as conn:
-        servico = conn.execute("SELECT id FROM servicos WHERE nome = %s", (dados.servico.strip(),)).fetchone()
+        # FOR UPDATE bloqueia o serviço até ao fim da transação: se chegarem dois eventos
+        # do mesmo serviço ao mesmo tempo, o segundo espera que o primeiro seja decidido.
+        servico = conn.execute(
+            "SELECT id, nome, criticidade FROM servicos WHERE nome = %s FOR UPDATE",
+            (dados.servico.strip(),),
+        ).fetchone()
         if servico is None:
             raise HTTPException(status_code=404, detail=f"O serviço '{dados.servico}' não existe. Crie-o primeiro.")
         evento = conn.execute(
@@ -106,6 +115,7 @@ def receber_evento(dados: NovoEvento):
                RETURNING id, estado, detalhe, recebido_em""",
             (servico["id"], dados.estado, dados.detalhe),
         ).fetchone()
+        evento["decisao"] = processar_evento(conn, servico, evento["id"])
     return evento
 
 
@@ -119,6 +129,36 @@ def listar_eventos(servico: Optional[str] = None, limite: int = 50):
             WHERE %(servico)s::text IS NULL OR s.nome = %(servico)s
             ORDER BY e.recebido_em DESC, e.id DESC
             LIMIT %(limite)s""", {"servico": servico, "limite": limite}).fetchall()
+
+
+# ----------------------------------------------------------------------------- API: tickets
+
+@app.get("/api/tickets")
+def listar_tickets(estado: Optional[Literal["aberto", "fechado"]] = None):
+    with ligar_bd() as conn:
+        return conn.execute("""
+            SELECT t.id, s.nome AS servico, t.titulo, t.estado, t.politica, t.motivo,
+                   t.aberto_em, t.fechado_em,
+                   (SELECT count(*) FROM eventos e WHERE e.ticket_id = t.id) AS n_eventos
+            FROM tickets t JOIN servicos s ON s.id = t.servico_id
+            WHERE %(estado)s::text IS NULL OR t.estado = %(estado)s
+            ORDER BY t.aberto_em DESC""", {"estado": estado}).fetchall()
+
+
+@app.get("/api/tickets/{ticket_id}")
+def ver_ticket(ticket_id: int):
+    """Um ticket com todos os eventos que lhe foram anexados."""
+    with ligar_bd() as conn:
+        ticket = conn.execute("""
+            SELECT t.id, s.nome AS servico, t.titulo, t.estado, t.politica, t.motivo, t.aberto_em, t.fechado_em
+            FROM tickets t JOIN servicos s ON s.id = t.servico_id WHERE t.id = %s""", (ticket_id,)).fetchone()
+        if ticket is None:
+            raise HTTPException(status_code=404, detail="Ticket não encontrado.")
+        ticket["eventos"] = conn.execute(
+            "SELECT id, estado, detalhe, recebido_em FROM eventos WHERE ticket_id = %s ORDER BY recebido_em, id",
+            (ticket_id,),
+        ).fetchall()
+    return ticket
 
 
 # ----------------------------------------------------------------------------- páginas
@@ -139,6 +179,7 @@ def pagina_inicial():
     if not versao:
         return "<h1>Central de Incidentes</h1><p style='color:red'>Sem ligação à base de dados.</p>"
 
+    tickets = listar_tickets(estado="aberto")
     servicos = listar_servicos()
     eventos = listar_eventos(limite=15)
 
@@ -147,6 +188,10 @@ def pagina_inicial():
         f"<tr><td>{escape(s['nome'])}</td><td>{s['criticidade']}</td>"
         f"<td>{cor_estado(s['ultimo_estado'])}</td></tr>" for s in servicos
     ) or "<tr><td colspan='3'>Ainda não há serviços.</td></tr>"
+    linhas_tickets = "".join(
+        f"<tr><td>#{t['id']}</td><td>{escape(t['titulo'])}</td><td>{t['aberto_em']:%d/%m %H:%M:%S}</td>"
+        f"<td>{t['n_eventos']}</td><td>{escape(t['motivo'])}</td></tr>" for t in tickets
+    ) or "<tr><td colspan='5'>Nenhum ticket aberto.</td></tr>"
     linhas_eventos = "".join(
         f"<tr><td>{e['recebido_em']:%d/%m %H:%M:%S}</td><td>{escape(e['servico'])}</td>"
         f"<td>{cor_estado(e['estado'])}</td><td>{escape(e['detalhe'] or '')}</td></tr>" for e in eventos
@@ -163,11 +208,13 @@ def pagina_inicial():
 <body>
   <h1>Central de Incidentes</h1>
   <p style="color:green">Base de dados ligada ({versao}).</p>
+  <h2>Tickets abertos</h2>
+  <table><tr><th>N.º</th><th>Título</th><th>Aberto em (UTC)</th><th>Eventos</th><th>Motivo</th></tr>{linhas_tickets}</table>
   <h2>Serviços</h2>
   <table><tr><th>Serviço</th><th>Criticidade</th><th>Último estado</th></tr>{linhas_servicos}</table>
   <h2>Últimos eventos</h2>
   <table><tr><th>Quando (UTC)</th><th>Serviço</th><th>Estado</th><th>Detalhe</th></tr>{linhas_eventos}</table>
-  <p><small>Fase 2: serviços, eventos e API. Documentação da API em <a href="/docs">/docs</a>.</small></p>
+  <p><small>Fase 3: motor de decisão (política A). Documentação da API em <a href="/docs">/docs</a>.</small></p>
 </body>
 </html>"""
 

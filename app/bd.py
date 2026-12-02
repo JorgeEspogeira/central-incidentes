@@ -46,6 +46,27 @@ CREATE TABLE IF NOT EXISTS eventos (
 
 -- Para encontrar depressa os últimos eventos de um serviço.
 CREATE INDEX IF NOT EXISTS eventos_servico_data ON eventos (servico_id, recebido_em DESC);
+
+-- Tickets: o que o técnico de turno acompanha, em vez de olhar para alertas.
+CREATE TABLE IF NOT EXISTS tickets (
+    id          serial PRIMARY KEY,
+    servico_id  integer NOT NULL REFERENCES servicos(id) ON DELETE CASCADE,
+    titulo      text NOT NULL,
+    estado      text NOT NULL DEFAULT 'aberto' CHECK (estado IN ('aberto', 'fechado')),
+    politica    text NOT NULL,          -- política que decidiu abrir o ticket (A, B, C ou H)
+    motivo      text NOT NULL,          -- explicação da decisão, em texto
+    aberto_em   timestamptz NOT NULL DEFAULT now(),
+    fechado_em  timestamptz
+);
+
+-- Garantia na própria base de dados: no máximo UM ticket não fechado por serviço.
+-- Mesmo que cheguem dois alertas ao mesmo tempo, nunca há tickets duplicados.
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_um_ativo_por_servico
+    ON tickets (servico_id) WHERE estado <> 'fechado';
+
+-- Cada evento pode ficar ligado ao ticket a que pertence (histórico do ticket).
+-- ADD COLUMN IF NOT EXISTS: atualiza bases de dados criadas na fase 2 sem as apagar.
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS ticket_id integer REFERENCES tickets(id) ON DELETE SET NULL;
 """
 
 
