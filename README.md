@@ -87,21 +87,19 @@ As rotas que escrevem dados pedem o cabeçalho `X-API-Key` (por omissão `chave-
 
 Pelo browser: abrir http://localhost:8080/docs, clicar em **Authorize**, pôr a chave e usar **Try it out**.
 
-Pelo PowerShell (Windows):
+Pelo PowerShell 7 (`pwsh`, o terminal do VS Code), um comando de cada vez:
 
 ```powershell
 $h = @{ "X-API-Key" = "chave-lab-2026" }
 
 # Registar um serviço
-Invoke-RestMethod -Method Post http://localhost:8080/api/servicos -Headers $h `
-  -ContentType "application/json" -Body '{"nome":"site-loja","criticidade":"critico"}'
+Invoke-RestMethod -Method Post http://localhost:8080/api/servicos -Headers $h -ContentType "application/json" -Body '{"nome":"site-loja","criticidade":"critico"}' | ConvertTo-Json
 
-# Enviar um evento de falha
-Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h `
-  -ContentType "application/json" -Body '{"servico":"site-loja","estado":"falha","detalhe":"HTTP 503"}'
+# Enviar um evento de falha (a resposta mostra a decisão do motor)
+Invoke-RestMethod -Method Post http://localhost:8080/api/eventos -Headers $h -ContentType "application/json" -Body '{"servico":"site-loja","estado":"falha","detalhe":"HTTP 503"}' | ConvertTo-Json
 
-# Ver os últimos eventos
-Invoke-RestMethod http://localhost:8080/api/eventos
+# Ver os tickets abertos
+Invoke-RestMethod "http://localhost:8080/api/tickets?estado=aberto" | ConvertTo-Json
 ```
 
 | Rota | Método | O que faz |

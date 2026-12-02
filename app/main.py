@@ -18,8 +18,10 @@ from typing import Literal, Optional
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from bd import criar_tabelas, ligar_bd
@@ -33,7 +35,22 @@ async def arranque(app):
     yield
 
 
-app = FastAPI(title="Central de Incidentes", lifespan=arranque)
+# docs_url=None: a página /docs é definida mais abaixo, com o Swagger UI servido pela própria app.
+app = FastAPI(title="Central de Incidentes", lifespan=arranque, docs_url=None, redoc_url=None)
+
+# Ficheiros estáticos (o Swagger UI está em static/swagger, para /docs funcionar sem internet).
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.get("/docs", include_in_schema=False)
+def documentacao():
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title="Central de Incidentes — API",
+        swagger_js_url="/static/swagger/swagger-ui-bundle.js",
+        swagger_css_url="/static/swagger/swagger-ui.css",
+        swagger_favicon_url="data:,",   # sem ícone externo
+    )
 
 
 # ----------------------------------------------------------------------------- chave da API

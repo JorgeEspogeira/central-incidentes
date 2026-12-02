@@ -1,0 +1,2 @@
+Swagger UI 5.27.1 (pacote npm swagger-ui-dist), licença Apache 2.0 (ver LICENSE).
+Copiado para aqui para a página /docs funcionar sem internet.
