@@ -11,6 +11,8 @@ from fastapi.templating import Jinja2Templates
 import analise
 import consultas
 import importacao
+import runbooks as rb
+from relatorio import relatorio
 from politicas import NOMES_POLITICAS
 from autenticacao import autenticar, iniciar_sessao, token_csrf, utilizador_atual, validar_csrf
 from bd import ligar_bd
@@ -95,13 +97,26 @@ def lista_tickets(request: Request, estado: Optional[str] = None, utilizador=Dep
     return mostrar(request, "tickets.html", {"tickets": tickets, "filtro": estado})
 
 
+def contexto_ticket(conn, ticket_id, erro=None, form=None):
+    """Tudo o que a página de um ticket mostra (ou None se o ticket não existir)."""
+    ticket = consultas.obter_ticket(conn, ticket_id)
+    if ticket is None:
+        return None
+    notas = consultas.listar_notas(conn, ticket_id)
+    return {"ticket": ticket, "notas": notas, "erro": erro, "form": form or {},
+            "runbooks": rb.sugerir_runbooks(consultas.listar_runbooks(conn), ticket["servico"], ticket["chave"],
+                                            ticket["tipo"]),
+            "semelhantes": consultas.resolvidos_semelhantes(conn, ticket),
+            "relatorio": relatorio(ticket, notas)}
+
+
 @router.get("/tickets/{ticket_id}", response_class=HTMLResponse)
 def detalhe_ticket(request: Request, ticket_id: int, utilizador=Depends(utilizador_atual)):
     with ligar_bd() as conn:
-        ticket = consultas.obter_ticket(conn, ticket_id)
-    if ticket is None:
+        contexto = contexto_ticket(conn, ticket_id)
+    if contexto is None:
         return mostrar(request, "erro.html", {"mensagem": "Ticket não encontrado."}, codigo=404)
-    return mostrar(request, "ticket.html", {"ticket": ticket, "erro": None, "form": {}})
+    return mostrar(request, "ticket.html", contexto)
 
 
 @router.post("/tickets/{ticket_id}/fechar", response_class=HTMLResponse)
@@ -113,13 +128,11 @@ def fechar(request: Request, ticket_id: int, classificacao: str = Form(""), nota
             consultas.fechar_ticket(conn, ticket_id, classificacao, nota, utilizador["username"])
         except consultas.FechoInvalido as erro:
             conn.rollback()
-            ticket = consultas.obter_ticket(conn, ticket_id)
-            if ticket is None:
-                return mostrar(request, "erro.html", {"mensagem": "Ticket não encontrado."}, codigo=404)
             # Volta a mostrar o formulário com o que a pessoa já tinha escrito.
-            return mostrar(request, "ticket.html", {"ticket": ticket, "erro": str(erro),
-                                                    "form": {"classificacao": classificacao, "nota": nota[:2000]}},
-                           codigo=400)
+            contexto = contexto_ticket(conn, ticket_id, str(erro), {"classificacao": classificacao, "nota": nota[:2000]})
+            if contexto is None:
+                return mostrar(request, "erro.html", {"mensagem": "Ticket não encontrado."}, codigo=404)
+            return mostrar(request, "ticket.html", contexto, codigo=400)
     request.session["aviso"] = f"Ticket #{ticket_id} fechado."
     return RedirectResponse(f"/tickets/{ticket_id}", status_code=303)
 
@@ -188,3 +201,100 @@ async def importar_csv(request: Request, ficheiro: UploadFile = File(...), csrf_
     with ligar_bd() as conn:
         resultado = importacao.importar(conn, linhas)
     return mostrar(request, "importar.html", {"erro": None, "erros": [], "resultado": resultado})
+
+
+# ----------------------------------------------------------------------------- notas, responsável e passagem (fase 9)
+
+@router.post("/tickets/{ticket_id}/notas")
+def nova_nota(request: Request, ticket_id: int, texto: str = Form(""), tipo: str = Form("nota"),
+              voltar: str = Form("ticket"), csrf_token: str = Form(""), utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    with ligar_bd() as conn:
+        try:
+            consultas.adicionar_nota(conn, ticket_id, texto, utilizador["username"], tipo)
+            request.session["aviso"] = ("Passagem de turno registada." if tipo == "passagem" else "Nota acrescentada.") \
+                + f" (ticket #{ticket_id})"
+        except consultas.NotaInvalida as erro:
+            conn.rollback()
+            request.session["aviso"] = f"Ticket #{ticket_id}: {erro}"
+    return RedirectResponse("/passagem" if voltar == "passagem" else f"/tickets/{ticket_id}", status_code=303)
+
+
+@router.post("/tickets/{ticket_id}/responsavel")
+def responsavel(request: Request, ticket_id: int, acao: str = Form(""), voltar: str = Form("ticket"),
+                csrf_token: str = Form(""), utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    with ligar_bd() as conn:
+        try:
+            consultas.definir_responsavel(conn, ticket_id, utilizador["username"] if acao == "assumir" else None)
+            request.session["aviso"] = (f"Ficou responsável pelo ticket #{ticket_id}." if acao == "assumir"
+                                        else f"Largou o ticket #{ticket_id}.")
+        except consultas.NotaInvalida as erro:
+            conn.rollback()
+            request.session["aviso"] = str(erro)
+    return RedirectResponse("/passagem" if voltar == "passagem" else f"/tickets/{ticket_id}", status_code=303)
+
+
+@router.get("/passagem", response_class=HTMLResponse)
+def passagem_de_turno(request: Request, utilizador=Depends(utilizador_atual)):
+    """Tudo o que o próximo turno precisa de saber: tickets por fechar, quem os tem, a última nota."""
+    with ligar_bd() as conn:
+        tickets = consultas.listar_tickets(conn, estado="ativo")
+        for t in tickets:
+            notas = consultas.listar_notas(conn, t["id"])
+            t["ultima_nota"] = notas[-1] if notas else None
+        contexto = {"tickets": tickets, "resumo": consultas.resumo_turno(conn), "horas": 8}
+    return mostrar(request, "passagem.html", contexto)
+
+
+# ----------------------------------------------------------------------------- runbooks (fase 9)
+
+@router.get("/runbooks", response_class=HTMLResponse)
+def lista_runbooks(request: Request, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        lista = consultas.listar_runbooks(conn)
+    return mostrar(request, "runbooks.html", {"runbooks": lista})
+
+
+@router.get("/runbooks/novo", response_class=HTMLResponse)
+def novo_runbook(request: Request, utilizador=Depends(utilizador_atual)):
+    return mostrar(request, "runbook.html", {"runbook": {"servico_padrao": "*", "chave_padrao": "*", "tipo": "qualquer"},
+                                             "erro": None})
+
+
+@router.get("/runbooks/{runbook_id}", response_class=HTMLResponse)
+def editar_runbook(request: Request, runbook_id: int, utilizador=Depends(utilizador_atual)):
+    with ligar_bd() as conn:
+        runbook = consultas.obter_runbook(conn, runbook_id)
+    if runbook is None:
+        return mostrar(request, "erro.html", {"mensagem": "Runbook não encontrado."}, codigo=404)
+    return mostrar(request, "runbook.html", {"runbook": runbook, "erro": None})
+
+
+@router.post("/runbooks", response_class=HTMLResponse)
+@router.post("/runbooks/{runbook_id}", response_class=HTMLResponse)
+def gravar_runbook(request: Request, runbook_id: Optional[int] = None, titulo: str = Form(""),
+                   servico_padrao: str = Form("*"), chave_padrao: str = Form("*"), tipo: str = Form("qualquer"),
+                   conteudo: str = Form(""), csrf_token: str = Form(""), utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    try:
+        dados = rb.validar(titulo, servico_padrao, chave_padrao, tipo, conteudo)
+    except ValueError as erro:
+        escrito = {"id": runbook_id, "titulo": titulo[:120], "servico_padrao": servico_padrao[:100],
+                   "chave_padrao": chave_padrao[:200], "tipo": tipo, "conteudo": conteudo[:10000]}
+        return mostrar(request, "runbook.html", {"runbook": escrito, "erro": str(erro)}, codigo=400)
+    with ligar_bd() as conn:
+        gravado = consultas.gravar_runbook(conn, runbook_id, dados, utilizador["username"])
+    if gravado is None:
+        return mostrar(request, "erro.html", {"mensagem": "Runbook não encontrado."}, codigo=404)
+    request.session["aviso"] = f"Runbook «{dados[0]}» gravado."
+    return RedirectResponse("/runbooks", status_code=303)
+
+
+@router.post("/runbooks/{runbook_id}/apagar")
+def apagar_runbook(request: Request, runbook_id: int, csrf_token: str = Form(""), utilizador=Depends(utilizador_atual)):
+    validar_csrf(request, csrf_token)
+    with ligar_bd() as conn:
+        apagado = conn.execute("DELETE FROM runbooks WHERE id = %s RETURNING titulo", (runbook_id,)).fetchone()
+    request.session["aviso"] = f"Runbook «{apagado['titulo']}» apagado." if apagado else "Runbook não encontrado."
+    return RedirectResponse("/runbooks", status_code=303)

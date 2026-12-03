@@ -35,7 +35,7 @@ def test_politica_h_segue_a_criticidade():
     assert politica_h([F, O, F], "normal")[0] is True
     assert politica_h([F, F], "baixo")[0] is False        # baixo usa B (precisa de 3)
     assert politica_h([F, F, F], "baixo")[0] is True
-    assert "serviço critico → A" in politica_h([F], "critico")[1]
+    assert "serviço crítico → A" in politica_h([F], "critico")[1]
 
 
 def test_mesmos_dados_mesma_resposta():

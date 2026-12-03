@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block titulo %}Runbook — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>{{ "Editar runbook" if runbook.id else "Novo runbook" }}</h1>
+{% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
+<form method="post" action="/runbooks{% if runbook.id %}/{{ runbook.id }}{% endif %}" id="form-runbook">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label for="titulo">Título</label>
+  <input id="titulo" name="titulo" value="{{ runbook.titulo or '' }}" minlength="3" maxlength="120" required>
+  <label for="servico_padrao">Serviços (padrão)</label>
+  <input id="servico_padrao" name="servico_padrao" value="{{ runbook.servico_padrao }}" maxlength="100">
+  <label for="chave_padrao">Chave (padrão) — ex.: <code>tls</code>, <code>http</code>, <code>DiscoQuaseCheio*</code>, <code>suricata *</code></label>
+  <input id="chave_padrao" name="chave_padrao" value="{{ runbook.chave_padrao }}" maxlength="200">
+  <label for="tipo">Tipo de ticket</label>
+  <select id="tipo" name="tipo">
+    {% for v, n in [("qualquer", "qualquer"), ("estado", "estado (ok/falha)"), ("ocorrencia", "ocorrência")] %}
+    <option value="{{ v }}" {% if runbook.tipo == v %}selected{% endif %}>{{ n }}</option>
+    {% endfor %}
+  </select>
+  <label for="conteudo">Procedimento</label>
+  <textarea id="conteudo" name="conteudo" rows="10" minlength="10" maxlength="10000" required>{{ runbook.conteudo or '' }}</textarea>
+  <button type="submit">Gravar</button>
+</form>
+<p><a href="/runbooks">← Voltar aos runbooks</a></p>
+{% endblock %}

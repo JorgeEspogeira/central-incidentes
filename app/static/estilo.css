@@ -70,3 +70,17 @@ tr.sugerida td { background: #ddf4ff; }
 .sugestao input { max-width: 24rem; }
 .sugestao button { margin-right: .5rem; }
 button.secundario { background: #fff; color: var(--texto); border: 1px solid #8c959f; }
+
+/* Fase 9: notas, passagem de turno, runbooks, relatório */
+form.em-linha { display: inline; margin: 0; }
+button.pequeno { margin: 0 0 0 .5rem; padding: .15rem .6rem; font-size: .85rem; }
+.nota-ticket { border-left: 3px solid var(--linha); padding: .2rem .8rem; margin: .5rem 0; }
+.nota-ticket.passagem { border-left-color: var(--azul); }
+.nota-ticket p { margin: .2rem 0; }
+details.runbook { border: 1px solid var(--linha); border-radius: .35rem; padding: .5rem .8rem; margin: .5rem 0; }
+details.runbook summary { cursor: pointer; }
+.semelhantes li { margin: .3rem 0; }
+pre.relatorio { white-space: pre-wrap; background: var(--fundo); border: 1px solid var(--linha); border-radius: .35rem;
+                padding: .8rem; font-size: .9rem; }
+select { padding: .5rem; font: inherit; border: 1px solid #8c959f; border-radius: .35rem; }
+.passagem-form textarea { max-width: 100%; }

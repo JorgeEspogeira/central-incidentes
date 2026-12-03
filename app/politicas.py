@@ -60,7 +60,8 @@ def politica_h(estados, criticidade="normal"):
     """H — híbrida: serviços críticos reagem logo, os pouco importantes esperam mais."""
     escolhida = H_POR_CRITICIDADE.get(criticidade, "C")
     abrir, motivo = POLITICAS[escolhida](estados, criticidade)
-    return abrir, f"Política H (serviço {criticidade} → {escolhida}): {motivo.split(': ', 1)[1]}"
+    nome = {"critico": "crítico"}.get(criticidade, criticidade)
+    return abrir, f"Política H (serviço {nome} → {escolhida}): {motivo.split(': ', 1)[1]}"
 
 
 POLITICAS = {

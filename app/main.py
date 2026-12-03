@@ -323,6 +323,8 @@ def ver_ticket(ticket_id: int):
     """Um ticket com todos os eventos que lhe foram anexados."""
     with ligar_bd() as conn:
         ticket = consultas.obter_ticket(conn, ticket_id)
+        if ticket is not None:
+            ticket["notas"] = consultas.listar_notas(conn, ticket_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket não encontrado.")
     return ticket

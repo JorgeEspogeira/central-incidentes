@@ -29,7 +29,8 @@ def listar_eventos(conn, servico: Optional[str] = None, limite: int = 50):
 
 COLUNAS_TICKET = """t.id, s.nome AS servico, t.titulo, t.tipo, t.severidade, t.chave, t.estado,
                     t.politica, t.motivo, t.aberto_em, t.fechado_em,
-                    t.classificacao, t.nota_fecho, t.fechado_por, t.recuperado_em, t.reaberturas"""
+                    t.classificacao, t.nota_fecho, t.fechado_por, t.recuperado_em, t.reaberturas,
+                    t.responsavel, s.id AS servico_id"""
 
 # Filtros de estado dos tickets: "ativo" = ainda não fechado (aberto ou recuperado).
 FILTROS_TICKETS = {
@@ -68,6 +69,84 @@ def obter_ticket(conn, ticket_id: int):
 
 
 CLASSIFICACOES = {"real": "Problema real", "falso_alerta": "Falso alerta"}
+
+
+# ----------------------------------------------------------------------------- fase 9: notas e responsável
+
+class NotaInvalida(ValueError):
+    pass
+
+
+def listar_notas(conn, ticket_id):
+    return conn.execute("SELECT id, tipo, autor, texto, criada_em FROM ticket_notas WHERE ticket_id = %s "
+                        "ORDER BY criada_em, id", (ticket_id,)).fetchall()
+
+
+def adicionar_nota(conn, ticket_id, texto, autor, tipo="nota"):
+    texto = (texto or "").strip()
+    if not 2 <= len(texto) <= 2000:
+        raise NotaInvalida("A nota tem de ter entre 2 e 2000 caracteres.")
+    if tipo not in ("nota", "passagem"):
+        raise NotaInvalida("Tipo de nota inválido.")
+    # Só em tickets ainda por fechar: depois de fechado, o registo fica como estava.
+    if conn.execute("SELECT 1 FROM tickets WHERE id = %s AND estado <> 'fechado'", (ticket_id,)).fetchone() is None:
+        raise NotaInvalida("Só se podem acrescentar notas a tickets ainda por fechar.")
+    conn.execute("INSERT INTO ticket_notas (ticket_id, tipo, autor, texto) VALUES (%s, %s, %s, %s)",
+                 (ticket_id, tipo, autor, texto))
+
+
+def definir_responsavel(conn, ticket_id, username):
+    """username=None larga o ticket."""
+    if conn.execute("UPDATE tickets SET responsavel = %s WHERE id = %s AND estado <> 'fechado' RETURNING id",
+                    (username, ticket_id)).fetchone() is None:
+        raise NotaInvalida("O ticket já está fechado (ou não existe).")
+
+
+def resolvidos_semelhantes(conn, ticket, limite=3):
+    """Tickets fechados do mesmo serviço e da mesma chave: o que se fez das últimas vezes."""
+    return conn.execute(
+        """SELECT id, titulo, classificacao, nota_fecho, fechado_por, fechado_em FROM tickets
+           WHERE servico_id = %s AND chave = %s AND estado = 'fechado' AND id <> %s
+           ORDER BY fechado_em DESC LIMIT %s""",
+        (ticket["servico_id"], ticket["chave"], ticket["id"], limite)).fetchall()
+
+
+def resumo_turno(conn, horas=8):
+    """Números das últimas `horas`, para a passagem de turno."""
+    return conn.execute(
+        """SELECT
+             (SELECT count(*) FROM tickets WHERE aberto_em >= now() - make_interval(hours => %(h)s)) AS abertos,
+             (SELECT count(*) FROM tickets WHERE fechado_em >= now() - make_interval(hours => %(h)s)) AS fechados,
+             (SELECT count(*) FROM tickets WHERE fechado_em >= now() - make_interval(hours => %(h)s)
+                AND classificacao = 'falso_alerta') AS falsos,
+             (SELECT count(*) FROM tickets WHERE estado <> 'fechado') AS ativos,
+             (SELECT count(*) FROM tickets WHERE estado <> 'fechado' AND responsavel IS NULL) AS sem_responsavel""",
+        {"h": horas}).fetchone()
+
+
+# ----------------------------------------------------------------------------- fase 9: runbooks
+
+def listar_runbooks(conn):
+    return conn.execute("SELECT * FROM runbooks ORDER BY titulo").fetchall()
+
+
+def obter_runbook(conn, runbook_id):
+    return conn.execute("SELECT * FROM runbooks WHERE id = %s", (runbook_id,)).fetchone()
+
+
+def gravar_runbook(conn, runbook_id, dados, autor):
+    """dados já validados (runbooks.validar). runbook_id=None cria um novo."""
+    titulo, servico, chave, tipo, conteudo = dados
+    if runbook_id is None:
+        return conn.execute(
+            """INSERT INTO runbooks (titulo, servico_padrao, chave_padrao, tipo, conteudo, atualizado_por)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (titulo, servico, chave, tipo, conteudo, autor)).fetchone()["id"]
+    linha = conn.execute(
+        """UPDATE runbooks SET titulo = %s, servico_padrao = %s, chave_padrao = %s, tipo = %s, conteudo = %s,
+                               atualizado_por = %s, atualizado_em = now()
+           WHERE id = %s RETURNING id""", (titulo, servico, chave, tipo, conteudo, autor, runbook_id)).fetchone()
+    return linha["id"] if linha else None
 
 
 class FechoInvalido(ValueError):

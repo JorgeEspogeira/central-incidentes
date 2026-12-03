@@ -169,6 +169,30 @@ CREATE TABLE IF NOT EXISTS decisoes_politica (
     decidida_em        timestamptz NOT NULL DEFAULT now()
 );
 
+-- Fase 9: responsável, notas e passagem de turno.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS responsavel text;
+CREATE TABLE IF NOT EXISTS ticket_notas (
+    id         serial PRIMARY KEY,
+    ticket_id  integer NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    tipo       text NOT NULL DEFAULT 'nota' CHECK (tipo IN ('nota', 'passagem')),
+    autor      text NOT NULL,
+    texto      text NOT NULL CHECK (length(texto) BETWEEN 2 AND 2000),
+    criada_em  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ticket_notas_ticket ON ticket_notas (ticket_id, criada_em);
+
+-- Fase 9: runbooks (procedimentos da equipa), sugeridos nos tickets cujo serviço e chave encaixam nos padrões.
+CREATE TABLE IF NOT EXISTS runbooks (
+    id              serial PRIMARY KEY,
+    titulo          text NOT NULL,
+    servico_padrao  text NOT NULL DEFAULT '*',
+    chave_padrao    text NOT NULL DEFAULT '*',
+    tipo            text NOT NULL DEFAULT 'qualquer' CHECK (tipo IN ('qualquer', 'estado', 'ocorrencia')),
+    conteudo        text NOT NULL,
+    atualizado_por  text NOT NULL,
+    atualizado_em   timestamptz NOT NULL DEFAULT now()
+);
+
 -- Utilizadores das páginas web (técnicos de turno).
 CREATE TABLE IF NOT EXISTS utilizadores (
     username   text PRIMARY KEY,
@@ -185,3 +209,14 @@ def criar_tabelas():
     with ligar_bd() as conn:
         conn.execute(TABELAS)
         criar_utilizadores_demo(conn)
+        criar_runbooks_exemplo(conn)
+
+
+def criar_runbooks_exemplo(conn):
+    """Runbooks de exemplo (genéricos), criados só se a tabela estiver vazia."""
+    from runbooks import EXEMPLOS
+    if conn.execute("SELECT count(*) AS n FROM runbooks").fetchone()["n"] > 0:
+        return
+    for titulo, servico, chave, tipo, conteudo in EXEMPLOS:
+        conn.execute("""INSERT INTO runbooks (titulo, servico_padrao, chave_padrao, tipo, conteudo, atualizado_por)
+                        VALUES (%s, %s, %s, %s, %s, 'exemplo')""", (titulo, servico, chave, tipo, conteudo))

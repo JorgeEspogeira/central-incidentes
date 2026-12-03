@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros.html" import estado_evento, severidade, estado_ticket %}
+{% set ativo = ticket.estado != 'fechado' %}
 {% block titulo %}Ticket #{{ ticket.id }} — Central de Incidentes{% endblock %}
 {% block conteudo %}
 <h1>#{{ ticket.id }} · {{ ticket.titulo }}</h1>
@@ -12,8 +13,19 @@
   {% if ticket.chave %}<dt>Chave</dt><dd><code>{{ ticket.chave }}</code></dd>{% endif %}
   <dt>Aberto em</dt><dd>{{ ticket.aberto_em | hora }}</dd>
   {% if ticket.recuperado_em %}<dt>Recuperou em</dt><dd>{{ ticket.recuperado_em | hora }}
-      <small>(3 verificações ok seguidas; falta fechar)</small></dd>{% endif %}
+      <small>(falta fechar)</small></dd>{% endif %}
   <dt>Porque abriu</dt><dd>{{ ticket.motivo }} <small>(regra: {{ ticket.politica }})</small></dd>
+  <dt>Responsável</dt><dd>{{ ticket.responsavel or "ninguém" }}
+    {% if ativo %}
+    <form method="post" action="/tickets/{{ ticket.id }}/responsavel" class="em-linha">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      {% if ticket.responsavel == utilizador.username %}
+      <button type="submit" name="acao" value="largar" class="secundario pequeno">Largar</button>
+      {% else %}
+      <button type="submit" name="acao" value="assumir" class="pequeno">Assumir</button>
+      {% endif %}
+    </form>
+    {% endif %}</dd>
 </dl>
 
 {% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
@@ -28,7 +40,7 @@
 {% else %}
 <section class="fecho">
   <h2>Fechar ticket</h2>
-  <form method="post" action="/tickets/{{ ticket.id }}/fechar">
+  <form method="post" action="/tickets/{{ ticket.id }}/fechar" id="form-fechar">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <fieldset>
       <legend>Este alerta era…</legend>
@@ -45,6 +57,48 @@
 </section>
 {% endif %}
 
+<h2>Notas ({{ notas | length }})</h2>
+{% for n in notas %}
+<div class="nota-ticket {% if n.tipo == 'passagem' %}passagem{% endif %}">
+  <small>{{ "Passagem de turno" if n.tipo == "passagem" else "Nota" }} · {{ n.autor }} · {{ n.criada_em | hora("%d/%m %H:%M") }}</small>
+  <p class="resumo">{{ n.texto }}</p>
+</div>
+{% else %}
+<p class="nota">Ainda não há notas.</p>
+{% endfor %}
+{% if ativo %}
+<form method="post" action="/tickets/{{ ticket.id }}/notas" id="form-nota">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label for="texto-nota">Nova nota (o que se viu, o que se tentou)</label>
+  <textarea id="texto-nota" name="texto" rows="2" minlength="2" maxlength="2000" required></textarea>
+  <label><input type="checkbox" name="tipo" value="passagem"> é uma nota de passagem de turno</label>
+  <button type="submit">Acrescentar nota</button>
+</form>
+{% endif %}
+
+<h2>Sugestões</h2>
+{% if runbooks %}
+{% for r in runbooks %}
+<details class="runbook" {% if loop.first %}open{% endif %}>
+  <summary><strong>{{ r.titulo }}</strong> <small>(runbook · serviço <code>{{ r.servico_padrao }}</code>,
+    chave <code>{{ r.chave_padrao }}</code>)</small></summary>
+  <p class="resumo">{{ r.conteudo }}</p>
+  <small><a href="/runbooks/{{ r.id }}">Editar</a></small>
+</details>
+{% endfor %}
+{% else %}
+<p class="nota">Nenhum runbook encaixa neste ticket. <a href="/runbooks/novo">Escrever um</a>.</p>
+{% endif %}
+{% if semelhantes %}
+<h3>Da última vez (tickets iguais já resolvidos)</h3>
+<ul class="semelhantes">
+  {% for s in semelhantes %}
+  <li><a href="/tickets/{{ s.id }}">#{{ s.id }}</a> · {{ s.fechado_em | hora("%d/%m %H:%M") }} · {{ s.fechado_por }} ·
+      <strong>{{ CLASSIFICACOES[s.classificacao] }}</strong>: {{ s.nota_fecho }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h2>Eventos deste ticket ({{ ticket.eventos | length }})</h2>
 <table>
   <tr><th>Quando</th><th>Fonte</th><th>Tipo / estado</th><th>Severidade</th><th>Detalhe</th></tr>
@@ -53,5 +107,9 @@
       <td>{{ severidade(e.severidade) }}</td><td>{{ e.detalhe or "" }}</td></tr>
   {% endfor %}
 </table>
+
+<h2>Relatório do incidente</h2>
+<p class="nota">Texto montado a partir dos dados do ticket, pronto a copiar (email, passagem de turno, auditoria).</p>
+<pre id="relatorio" class="relatorio">{{ relatorio }}</pre>
 <p><a href="/tickets">← Voltar aos tickets</a></p>
 {% endblock %}

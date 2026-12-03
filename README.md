@@ -83,7 +83,7 @@ Até 30/12:
 
 - [x] Fase 8a — Integração com Prometheus/Alertmanager (CPU, memória, disco)
 - [x] Fase 8b — Importação CSV de histórico e comparação global de políticas
-- [ ] Fase 9 — Passagem de turno, resumo de resolução e sugestões de runbook
+- [x] Fase 9 — Passagem de turno, resumo de resolução e sugestões de runbook
 - [ ] Fase 10 — Severidade que sobe com o tempo
 - [ ] Fase 11 — Dashboard Grafana
 - [ ] Fase 12 — Gestão de utilizadores
@@ -172,6 +172,21 @@ Segurança das páginas:
 - todos os formulários com token CSRF;
 - todo o texto vindo de fora (nomes, detalhes dos alertas) é escapado pelo Jinja2 (sem XSS);
 - dois técnicos a fechar o mesmo ticket ao mesmo tempo: só o primeiro fecho conta.
+
+## Passagem de turno, notas, runbooks e relatório
+
+- **Responsável e notas.** Em cada ticket por fechar, um técnico pode **assumi-lo** e acrescentar **notas**
+  (o que viu, o que tentou); uma nota pode ser marcada como **passagem de turno**.
+- **Passagem de turno** (página própria): resumo das últimas 8 horas e todos os tickets por fechar, com
+  responsável e última nota, e um campo para deixar a nota ao próximo turno.
+- **Sugestões no ticket**, sem IA (regras simples, sempre a mesma resposta):
+  - **runbooks** da equipa cujo padrão encaixa no serviço e na chave do ticket (`*` e `?`; os mais
+    específicos primeiro). Vêm 5 runbooks genéricos de exemplo (certificado, disco, serviço web,
+    porta de base de dados, scan do Suricata), que se editam na página **Runbooks**;
+  - **da última vez**: os tickets iguais (mesmo serviço e chave) já resolvidos, com o que se fez.
+- **Relatório do incidente**: texto montado a partir dos dados do ticket (abertura e motivo, eventos,
+  responsável, recuperação, notas, fecho e resolução), pronto a copiar.
+- Depois de fechado, o ticket não aceita mais notas (o registo fica como estava).
 
 ## Sonda e laboratório de testes
 
@@ -347,12 +362,14 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/integracoes/wazuh -Head
 | `/api/verificacoes/{id}` | PATCH / DELETE | Ligar/desligar (`{"ativa": false}`) ou apagar uma verificação |
 | `/api/integracoes/alertmanager` | POST | Recebe os alertas do Alertmanager (webhook "version 4") |
 | `/api/integracoes/wazuh` | POST | Recebe um alerta do Wazuh (direto ou no formato da integração `shuffle`) |
+| `/passagem` | — | Página: passagem de turno |
+| `/runbooks` | — | Páginas: lista, criar, editar e apagar runbooks |
 | `/recomendacoes` | — | Página: análise por serviço, aprovar / rejeitar sugestões, decisões |
 | `/api/recomendacoes` | GET | A mesma análise em JSON, com a comparação global (`?dias=1`, `7`, `30` ou `90`) |
 | `/importar` | — | Página: importar histórico CSV |
 | `/api/importar` | POST | Importa histórico CSV (campo `ficheiro`, multipart) |
 | `/api/tickets` | GET | Lista os tickets (`?estado=ativo`, `aberto`, `recuperado` ou `fechado`) |
-| `/api/tickets/{id}` | GET | Um ticket com os eventos anexados |
+| `/api/tickets/{id}` | GET | Um ticket com os eventos anexados e as notas |
 | `/saude` | GET | Verifica a aplicação e a base de dados |
 
 ## Estrutura
@@ -375,6 +392,8 @@ app/politicas.py     políticas de alerta A, B, C e H
 app/recomendacao.py  recomendação: episódios, rótulos, repetição do histórico, sugestão (sem base de dados)
 app/analise.py       liga a recomendação aos dados de cada serviço; comparação global; aprovar / rejeitar
 app/importacao.py    importação de histórico CSV (validação, tudo-ou-nada, sem duplicados)
+app/runbooks.py      runbooks: padrões, sugestão por ticket, exemplos
+app/relatorio.py     relatório automático de um incidente
 app/verificacoes.py  verificações da sonda: http, tcp, tls
 app/sonda.py         sonda (contentor próprio): corre as verificações e envia os resultados ao motor
 app/lab.py           laboratório de testes (contentor próprio): serviços que falham de propósito

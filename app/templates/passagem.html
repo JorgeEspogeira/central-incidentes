@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "macros.html" import severidade, estado_ticket %}
+{% block titulo %}Passagem de turno — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>Passagem de turno</h1>
+<p class="nota">Últimas {{ horas }} horas: {{ resumo.abertos }} tickets abertos, {{ resumo.fechados }} fechados
+  ({{ resumo.falsos }} como falso alerta). Por fechar agora: <strong>{{ resumo.ativos }}</strong>,
+  dos quais <strong>{{ resumo.sem_responsavel }}</strong> sem responsável.</p>
+
+{% for t in tickets %}
+<section class="cartao">
+  <h2><a href="/tickets/{{ t.id }}">#{{ t.id }} · {{ t.titulo }}</a></h2>
+  <p>{{ estado_ticket(t) }} · {{ severidade(t.severidade) }} · aberto {{ t.aberto_em | hora("%d/%m %H:%M") }} ·
+     responsável: <strong>{{ t.responsavel or "ninguém" }}</strong></p>
+  {% if t.ultima_nota %}
+  <p class="resumo"><small>Última nota ({{ t.ultima_nota.autor }}, {{ t.ultima_nota.criada_em | hora("%d/%m %H:%M") }}):</small>
+     {{ t.ultima_nota.texto }}</p>
+  {% else %}<p class="nota">Sem notas.</p>{% endif %}
+  <form method="post" action="/tickets/{{ t.id }}/notas" class="passagem-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="tipo" value="passagem">
+    <input type="hidden" name="voltar" value="passagem">
+    <label for="passagem-{{ t.id }}">Nota para o próximo turno</label>
+    <textarea id="passagem-{{ t.id }}" name="texto" rows="2" minlength="2" maxlength="2000" required></textarea>
+    <button type="submit">Registar passagem</button>
+  </form>
+  {% if not t.responsavel %}
+  <form method="post" action="/tickets/{{ t.id }}/responsavel" class="em-linha">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="voltar" value="passagem">
+    <button type="submit" name="acao" value="assumir" class="secundario">Assumir</button>
+  </form>
+  {% endif %}
+</section>
+{% else %}
+<p>Não há tickets por fechar. Bom turno!</p>
+{% endfor %}
+{% endblock %}

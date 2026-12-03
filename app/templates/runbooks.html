@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block titulo %}Runbooks — Central de Incidentes{% endblock %}
+{% block conteudo %}
+<h1>Runbooks</h1>
+<p class="nota">Procedimentos da equipa. Cada runbook aparece nos tickets cujo serviço e chave encaixam nos padrões
+  (<code>*</code> = qualquer coisa, <code>?</code> = um carácter; maiúsculas indiferentes).</p>
+<p><a href="/runbooks/novo">+ Novo runbook</a></p>
+<table>
+  <tr><th>Título</th><th>Serviço</th><th>Chave</th><th>Tipo</th><th>Atualizado</th><th></th></tr>
+  {% for r in runbooks %}
+  <tr><td><a href="/runbooks/{{ r.id }}">{{ r.titulo }}</a></td><td><code>{{ r.servico_padrao }}</code></td>
+      <td><code>{{ r.chave_padrao }}</code></td><td>{{ r.tipo }}</td>
+      <td>{{ r.atualizado_em | hora("%d/%m %H:%M") }} · {{ r.atualizado_por }}</td>
+      <td><form method="post" action="/runbooks/{{ r.id }}/apagar" class="em-linha">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <button type="submit" class="secundario pequeno">Apagar</button></form></td></tr>
+  {% else %}
+  <tr><td colspan="6">Ainda não há runbooks.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -8,7 +8,8 @@
 <p class="nota">Para cada serviço, a app repete o histórico dos últimos {{ dias }} dias com cada política e mostra o que
   teria acontecido. Cada episódio de falha conta como <strong>real</strong> ou <strong>falso</strong>: pela classificação
   do técnico ao fechar o ticket ou, sem classificação, automaticamente (esteve até 2 minutos em falha e recuperou sozinho = falso).
-  Só se sugere uma política que não perde mais problemas reais. Nada muda sem aprovação.</p>
+  Só se sugere uma política que não perde mais problemas reais. Nada muda sem aprovação.
+  Para analisar dados do passado, <a href="/importar">importe histórico em CSV</a>.</p>
 
 {% if analises %}
 <h2>Comparação global ({{ analises | length }} serviços)</h2>
