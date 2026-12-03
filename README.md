@@ -173,6 +173,20 @@ Segurança das páginas:
 - todo o texto vindo de fora (nomes, detalhes dos alertas) é escapado pelo Jinja2 (sem XSS);
 - dois técnicos a fechar o mesmo ticket ao mesmo tempo: só o primeiro fecho conta.
 
+## Cenário de demonstração
+
+Para mostrar a recomendação sem esperar horas por histórico, há um cenário com dados **fictícios**:
+
+```
+docker compose exec app python exemplos/cenario_demo.py
+```
+
+Cria o serviço `demo-crm` (normal, política H → C) e passa pelo motor cerca de 20 minutos de verificações
+(com horas no passado): 5 falhas aos pares e uma avaria de 3 minutos. Cada ticket é fechado quando recupera
+por um técnico fictício (`tecnico-demo`): as falhas aos pares como falso alerta, a avaria como problema real.
+Na página Recomendações aparece a sugestão de mudar o `demo-crm` para a política B (menos 5 falsos alertas,
+nenhum problema real perdido, 15 s mais tarde a detetar). Só corre uma vez por base de dados.
+
 ## Passagem de turno, notas, runbooks e relatório
 
 - **Responsável e notas.** Em cada ticket por fechar, um técnico pode **assumi-lo** e acrescentar **notas**
